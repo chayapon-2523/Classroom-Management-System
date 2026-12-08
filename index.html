@@ -933,32 +933,56 @@
       '  return cfg;',
       '}',
       '',
+      'function splitTextChunks(str, chunkSize, maxChunks) {',
+      '  const res = [];',
+      '  const text = String(str || "");',
+      '  for (let i = 0; i < maxChunks; i++) {',
+      '    res.push(text.slice(i * chunkSize, (i + 1) * chunkSize));',
+      '  }',
+      '  return res;',
+      '}',
+      '',
       'function writeCoursesSheet(ss, courses) {',
-      '  const headers = ["id","code","name","semester","level","teacher","topicsJson","lessonContent","lessonImagesJson","videoUrl","worksheetTitle","worksheetQuestionsJson","quizJson"];',
-      '  const mapped = courses.map(c => {',
-      '    const topics = (c.topics || []).map((t, tIdx) => {',
-      '      const prefix = (c.code || "course") + "_T" + (tIdx + 1);',
-      '      const savedTopicImgs = saveCourseImagesToDrive(t.lessonImages || [], prefix);',
-      '      const savedInlineHtml = replaceInlineBase64WithDrive(t.lessonContent || "", prefix + "_inline");',
-      '      return Object.assign({}, t, { lessonImages: savedTopicImgs, lessonContent: savedInlineHtml });',
-      '    });',
-      '    return {',
+      '  const courseHeaders = ["id","code","name","semester","level","teacher"];',
+      '  const topicHeaders = ["id","courseId","orderIndex","title","videoUrl","worksheetTitle","worksheetQuestionsJson","quizJson","lessonImagesJson","content1","content2","content3","content4"];',
+      '  const courseRows = [];',
+      '  const topicRows = [];',
+      '',
+      '  courses.forEach(c => {',
+      '    courseRows.push({',
       '      id: c.id || "",',
       '      code: c.code || "",',
       '      name: c.name || "",',
       '      semester: c.semester || "",',
       '      level: c.level || "",',
-      '      teacher: c.teacher || "ครูชยาพล",',
-      '      topicsJson: JSON.stringify(topics),',
-      '      lessonContent: "",',
-      '      lessonImagesJson: "[]",',
-      '      videoUrl: "",',
-      '      worksheetTitle: "",',
-      '      worksheetQuestionsJson: "[]",',
-      '      quizJson: "[]"',
-      '    };',
+      '      teacher: c.teacher || "ครูชยาพล"',
+      '    });',
+      '    const topics = Array.isArray(c.topics) ? c.topics : [];',
+      '    topics.forEach((t, tIdx) => {',
+      '      const prefix = (c.code || "course") + "_T" + (tIdx + 1);',
+      '      const savedTopicImgs = saveCourseImagesToDrive(t.lessonImages || [], prefix);',
+      '      const savedInlineHtml = replaceInlineBase64WithDrive(t.lessonContent || "", prefix + "_inline");',
+      '      const chunks = splitTextChunks(savedInlineHtml, 45000, 4);',
+      '      topicRows.push({',
+      '        id: t.id || ("t-" + Date.now() + "-" + tIdx),',
+      '        courseId: c.id || "",',
+      '        orderIndex: String(tIdx + 1),',
+      '        title: t.title || "",',
+      '        videoUrl: t.videoUrl || "",',
+      '        worksheetTitle: t.worksheetTitle || "",',
+      '        worksheetQuestionsJson: JSON.stringify(t.worksheetQuestions || []),',
+      '        quizJson: JSON.stringify(t.quiz || []),',
+      '        lessonImagesJson: JSON.stringify(savedTopicImgs),',
+      '        content1: chunks[0],',
+      '        content2: chunks[1],',
+      '        content3: chunks[2],',
+      '        content4: chunks[3]',
+      '      });',
+      '    });',
       '  });',
-      '  writeSheetObjects(ss, "Courses", headers, mapped);',
+      '',
+      '  writeSheetObjects(ss, "Courses", courseHeaders, courseRows);',
+      '  writeSheetObjects(ss, "CourseTopics", topicHeaders, topicRows);',
       '}',
       '',
       'function replaceInlineBase64WithDrive(html, prefix) {',
@@ -972,7 +996,37 @@
       '}',
       '',
       'function readCoursesSheet(ss) {',
-      '  return readSheetObjects(ss, "Courses").map(c => {',
+      '  const courseObjs = readSheetObjects(ss, "Courses");',
+      '  const topicObjs = readSheetObjects(ss, "CourseTopics");',
+      '  const topicsByCourse = {};',
+      '',
+      '  topicObjs.forEach(t => {',
+      '    const cid = String(t.courseId || "").trim();',
+      '    if (!cid) return;',
+      '    if (!topicsByCourse[cid]) topicsByCourse[cid] = [];',
+      '    let imgs = [], wqs = [], qz = [];',
+      '    try { imgs = JSON.parse(t.lessonImagesJson || "[]"); } catch(e) {}',
+      '    try { wqs = JSON.parse(t.worksheetQuestionsJson || "[]"); } catch(e) {}',
+      '    try { qz = JSON.parse(t.quizJson || "[]"); } catch(e) {}',
+      '    const fullContent = [t.content1 || "", t.content2 || "", t.content3 || "", t.content4 || ""].join("");',
+      '    topicsByCourse[cid].push({',
+      '      id: t.id || ("t-" + cid + "-" + (topicsByCourse[cid].length + 1)),',
+      '      title: t.title || "",',
+      '      lessonContent: fullContent,',
+      '      lessonImages: imgs,',
+      '      videoUrl: t.videoUrl || "",',
+      '      worksheetTitle: t.worksheetTitle || "",',
+      '      worksheetQuestions: wqs,',
+      '      quiz: qz',
+      '    });',
+      '  });',
+      '',
+      '  return courseObjs.map(c => {',
+      '    const cid = String(c.id || "").trim();',
+      '    if (topicsByCourse[cid] && topicsByCourse[cid].length > 0) {',
+      '      c.topics = topicsByCourse[cid];',
+      '      return c;',
+      '    }',
       '    try {',
       '      if (c.topicsJson) {',
       '        c.topics = JSON.parse(c.topicsJson);',
@@ -1035,6 +1089,7 @@
       '}'
     ].join('\n');
 
+    let hasWarnedStorageQuota = false;
     function saveLocalState() {
       try {
         const toSave = {
@@ -1055,6 +1110,10 @@
         localStorage.setItem(STORAGE_KEY, JSON.stringify(toSave));
       } catch (e) {
         console.warn('LocalStorage save warning:', e);
+        if (!hasWarnedStorageQuota) {
+          hasWarnedStorageQuota = true;
+          showToast('รูปภาพในเนื้อหามีขนาดใหญ่ กรุณารอสักครู่ให้ระบบอัปโหลดรูปขึ้น Google Drive อัตโนมัติ', 'warning');
+        }
       }
     }
 
@@ -1221,7 +1280,7 @@
           saveLocalState();
           updateActiveNav();
           renderCurrentView();
-          if (!silent) showToast(`ซิงค์ข้อมูลจาก Google Sheets สำเร็จ! (พบผู้เรียน ${state.students.length} คน)`, 'success');
+          if (!silent) showToast(`ซิงค์ข้อมูลจาก Google Sheets สำเร็จ! (พบผู้เรียน ${state.students.length} คน, รายวิชา ${state.courses.length} วิชา)`, 'success');
         }
       } catch (err) {
         state.isCloudConnected = false;
@@ -1254,9 +1313,13 @@
       state.isSyncing = false;
       updateCloudStatusUI();
       if (res && res.status === 'success') {
-        showToast(`อัปโหลดข้อมูลทั้งหมดขึ้น Google Sheets สำเร็จ! (ผู้เรียน ${state.students.length} คน)`, 'success');
+        showToast(`บันทึกขึ้น Google Sheets สำเร็จ! (ผู้เรียน ${state.students.length} คน, รายวิชา ${state.courses.length} วิชา)`, 'success');
+        // Pull back lightweight Google Drive image URLs to replace heavy Base64 strings in localStorage
+        await syncFromCloud(true);
+      } else if (res && res.status === 'error') {
+        showToast(`เกิดข้อผิดพลาดจาก Google Apps Script: ${res.message || 'กรุณาตรวจสอบการ Deploy'}`, 'error');
       } else {
-        showToast('ส่งข้อมูลไปยัง Google Cloud แล้ว กรุณาตรวจสอบใน Google Sheets', 'info');
+        showToast('ไม่สามารถส่งข้อมูลขึ้น Google Cloud ได้ กรุณาตรวจสอบว่าได้กด Deploy → New version ใน Apps Script แล้วหรือไม่', 'error');
       }
     }
 
@@ -1398,7 +1461,7 @@
         toast.style.opacity = '0';
         toast.style.transition = 'opacity 0.3s ease';
         setTimeout(() => toast.remove(), 300);
-      }, 3800);
+      }, 4200);
     }
 
     // =========================================================================
@@ -2673,6 +2736,10 @@
           </div>
         </div>
       `;
+
+      if (state.selectedAdminTab === 'courses') {
+        updateEditorCharCounter();
+      }
     }
 
     // --- Admin Tab 0: Google Cloud Setup (Google Sheets & Drive) ---
@@ -2687,7 +2754,7 @@
               เมื่อวาง Web App URL จาก Google Apps Script ของคุณครูแล้ว ข้อมูลผู้เรียน สถิติการเข้าเรียน คะแนนสอบ และรูปภาพในบทเรียน/รายงาน กพช. จะถูกบันทึกถาวรลงในบัญชี Google ของคุณครูโดยตรง ใช้งานร่วมกันข้ามอุปกรณ์ได้ทันที
             </p>
             <div class="mt-3 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
-              <strong><i class="fa-solid fa-triangle-exclamation text-amber-600 mr-1"></i>หมายเหตุ:</strong> โค้ด <code class="font-mono bg-white px-1.5 py-0.5 rounded">Code.gs</code> ด้านล่างรองรับการอัปโหลดรูปภาพที่วางในเนื้อหาบทเรียนขึ้น Google Drive อัตโนมัติแล้ว หากต้องการอัปเดตให้คัดลอกโค้ดใหม่ไปวางใน Apps Script แล้วกด <strong>Deploy → Manage deployments → Edit → New version → Deploy</strong>
+              <strong><i class="fa-solid fa-triangle-exclamation text-amber-600 mr-1"></i>สำคัญมาก:</strong> ทุกครั้งที่นำโค้ด <code class="font-mono bg-white px-1.5 py-0.5 rounded">Code.gs</code> ไปวางใน Apps Script นอกจากกด Save แล้ว <strong>ต้องกด Deploy → Manage deployments → รูปดินสอ (Edit) → Version: New version → Deploy</strong> ด้วยทุกครั้ง เพื่อให้ URL ใช้งานโค้ดล่าสุดครับ
             </div>
           </div>
 
@@ -2709,14 +2776,33 @@
             </div>
           </form>
 
+          <!-- Local JSON Backup & Restore -->
+          <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h4 class="font-bold text-slate-800 text-xs sm:text-sm flex items-center gap-1.5">
+                <i class="fa-solid fa-shield-halved text-indigo-600"></i> สำรองข้อมูลเก็บไว้ในเครื่อง (.json)
+              </h4>
+              <p class="text-[11px] text-slate-500 mt-0.5">ดาวน์โหลดไฟล์สำรองข้อมูลรายวิชา ข้อสอบ และรายชื่อผู้เรียนทั้งหมดเก็บไว้เผื่อกู้คืน</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" onclick="exportBackupJson()" class="px-3.5 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-semibold flex items-center gap-1.5">
+                <i class="fa-solid fa-download text-indigo-600"></i> ดาวน์โหลดไฟล์สำรอง (.json)
+              </button>
+              <input type="file" id="restore-json-input" accept=".json" onchange="importBackupJson(event)" class="hidden" />
+              <label for="restore-json-input" class="cursor-pointer px-3.5 py-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-semibold flex items-center gap-1.5">
+                <i class="fa-solid fa-upload text-emerald-600"></i> กู้คืนจากไฟล์สำรอง
+              </label>
+            </div>
+          </div>
+
           <!-- Copyable Code.gs Section -->
           <div class="border-t border-slate-200 pt-5 space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h4 class="font-bold text-slate-800 text-sm flex items-center gap-2">
-                  <i class="fa-solid fa-code text-amber-500"></i> โค้ด Google Apps Script (Code.gs) เวอร์ชันล่าสุด
+                  <i class="fa-solid fa-code text-amber-500"></i> โค้ด Google Apps Script (Code.gs) เวอร์ชันรองรับเนื้อหาไม่จำกัด
                 </h4>
-                <p class="text-xs text-slate-500">คัดลอกโค้ดด้านล่างไปวางแทนที่ของเดิมใน Extensions → Apps Script แล้ว Deploy เป็น New version</p>
+                <p class="text-xs text-slate-500">คัดลอกโค้ดด้านล่างไปวางแทนที่ของเดิมใน Extensions → Apps Script แล้วกด Deploy → New version</p>
               </div>
               <button type="button" onclick="copyAppsScriptCode()" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold flex items-center gap-2">
                 <i class="fa-regular fa-copy"></i> คัดลอกโค้ด Code.gs
@@ -2726,6 +2812,57 @@
           </div>
         </div>
       `;
+    }
+
+    function exportBackupJson() {
+      const backup = {
+        exportedAt: new Date().toISOString(),
+        activeSemester: state.activeSemester,
+        semesters: state.semesters,
+        autoSemesterMode: state.autoSemesterMode,
+        preNnetUrl: state.preNnetUrl,
+        announcements: state.announcements,
+        activityTopics: state.activityTopics,
+        students: state.students,
+        courses: state.courses,
+        examResults: state.examResults,
+        checkins: state.checkins
+      };
+      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `KruChayapon2569_Backup_${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('ดาวน์โหลดไฟล์สำรองข้อมูลเรียบร้อยแล้ว', 'success');
+    }
+
+    function importBackupJson(e) {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        try {
+          const parsed = JSON.parse(ev.target.result);
+          if (Array.isArray(parsed.students)) state.students = parsed.students;
+          if (Array.isArray(parsed.courses)) state.courses = parsed.courses;
+          if (Array.isArray(parsed.semesters)) state.semesters = parsed.semesters;
+          if (parsed.activeSemester) state.activeSemester = parsed.activeSemester;
+          if (Array.isArray(parsed.announcements)) state.announcements = parsed.announcements;
+          if (Array.isArray(parsed.activityTopics)) state.activityTopics = parsed.activityTopics;
+          normalizeAllData();
+          saveLocalState();
+          pushAllDataToCloud();
+          updateActiveNav();
+          renderCurrentView();
+          showToast(`กู้คืนข้อมูลสำเร็จ! (รายวิชา ${state.courses.length} วิชา, ผู้เรียน ${state.students.length} คน)`, 'success');
+        } catch (err) {
+          showToast('ไฟล์สำรองข้อมูลไม่ถูกต้อง', 'error');
+        }
+      };
+      reader.readAsText(file);
+      e.target.value = '';
     }
 
     async function saveCloudUrl(e) {
@@ -2749,7 +2886,7 @@
       el.setSelectionRange(0, 99999);
       try {
         document.execCommand('copy');
-        showToast('คัดลอกโค้ด Code.gs เรียบร้อยแล้ว! นำไปวางใน Google Apps Script ได้เลย', 'success');
+        showToast('คัดลอกโค้ด Code.gs เรียบร้อยแล้ว! นำไปวางใน Google Apps Script แล้วกด Deploy → New version ได้เลย', 'success');
       } catch (err) {
         showToast('กรุณาคลุมดำและกด Ctrl+C เพื่อคัดลอกโค้ด', 'warning');
       }
@@ -3410,14 +3547,19 @@
                     <!-- ContentEditable Rich Editor Area -->
                     <div id="t-content-editor"
                          contenteditable="true"
+                         oninput="updateEditorCharCounter()"
                          onpaste="handleLessonEditorPaste(event)"
                          onclick="handleEditorElementClick(event)"
                          data-placeholder="พิมพ์เนื้อหาความรู้ หรือคัดลอก (Copy) ข้อความพร้อมรูปภาพประกอบหัวข้อมาวาง (Ctrl+V) ที่นี่ได้เลย..."
                          class="rich-lesson-editor min-h-[240px] max-h-[540px] overflow-y-auto p-4 sm:p-5 text-sm sm:text-base text-slate-800 outline-none leading-relaxed">${initialEditorHTML}</div>
                   </div>
-                  <p class="text-[11px] text-slate-500">
-                    <i class="fa-solid fa-lightbulb text-amber-500 mr-1"></i><strong>เคล็ดลับ:</strong> คุณครูสามารถคลิกที่รูปภาพใดก็ได้ในกล่องด้านบนเพื่อย่อ/ขยายขนาด จัดกึ่งกลาง หรือลบรูปภาพเฉพาะจุดได้ทันที
-                  </p>
+
+                  <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+                    <span><i class="fa-solid fa-lightbulb text-amber-500 mr-1"></i>คลิกที่รูปภาพในกล่องเพื่อย่อ/ขยายขนาด จัดกึ่งกลาง หรือลบรูปเฉพาะจุดได้ทันที</span>
+                    <span id="t-content-char-counter" class="font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full">
+                      รองรับสูงสุด 180,000 ตัวอักษร/เรื่อง (ไม่จำกัดจำนวนเรื่อง)
+                    </span>
+                  </div>
                 </div>
 
                 ${state.courseTempImages && state.courseTempImages.length > 0 ? `
@@ -3510,12 +3652,33 @@
       `;
     }
 
+    function updateEditorCharCounter() {
+      const editor = document.getElementById('t-content-editor');
+      const counter = document.getElementById('t-content-char-counter');
+      if (!editor || !counter) return;
+
+      // Measure HTML length excluding base64 image payloads (since Drive replaces them with short links)
+      const htmlWithoutBase64 = editor.innerHTML.replace(/data:image\/[^"']+/gi, '[IMG_LINK]');
+      const len = htmlWithoutBase64.length;
+      const imgCount = editor.querySelectorAll('img').length;
+      const maxLen = 180000;
+
+      if (len > maxLen) {
+        counter.className = 'font-semibold text-rose-700 bg-rose-100 px-2.5 py-0.5 rounded-full';
+        counter.textContent = `ข้อความยาวเกินกำหนด: ${len.toLocaleString()} / ${maxLen.toLocaleString()} ตัวอักษร (แนะนำให้แบ่งเป็นเรื่องย่อยเพิ่ม)`;
+      } else {
+        counter.className = 'font-semibold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full';
+        counter.textContent = `ขนาดข้อความ: ${len.toLocaleString()} / ${maxLen.toLocaleString()} ตัวอักษร${imgCount > 0 ? ` • รูปภาพ ${imgCount} ภาพ (เก็บใน Google Drive)` : ''}`;
+      }
+    }
+
     // ---- Rich-Text Editor Helpers (Commands, Paste Text+Images, Resize/Delete) ----
     function execEditorCmd(cmd, value = null) {
       const editor = document.getElementById('t-content-editor');
       if (!editor) return;
       editor.focus();
       document.execCommand(cmd, false, value);
+      updateEditorCharCounter();
     }
 
     function toggleInlineImgUrlBar() {
@@ -3552,10 +3715,12 @@
             sel.removeAllRanges();
             sel.addRange(newRange);
           }
+          updateEditorCharCounter();
           return;
         }
       }
       editor.insertAdjacentHTML('beforeend', html);
+      updateEditorCharCounter();
     }
 
     function insertInlineImagesFromFiles(e) {
@@ -3590,7 +3755,6 @@
       const items = Array.from(clipboard.items || []);
       const imageItems = items.filter(item => item.kind === 'file' && item.type.startsWith('image/'));
 
-      // Case 1: Direct image copy (e.g., Copy Image from browser or Screenshot) without HTML wrapper
       if (imageItems.length > 0 && !htmlData) {
         e.preventDefault();
         imageItems.forEach(item => {
@@ -3605,7 +3769,6 @@
         return;
       }
 
-      // Case 2: Rich HTML content (Text + Headings + Lists + Embedded Images copied together)
       if (htmlData) {
         e.preventDefault();
         const cleanedHTML = await sanitizeAndCompressPastedHTML(htmlData);
@@ -3613,7 +3776,6 @@
         return;
       }
 
-      // Case 3: Plain text fallback
       if (textData) {
         e.preventDefault();
         const escaped = textData
@@ -3629,10 +3791,8 @@
       const container = document.createElement('div');
       container.innerHTML = rawHtml;
 
-      // Remove noisy tags from Word / Google Docs / Webpages
       container.querySelectorAll('script, style, meta, link, title, xml, o\\:p').forEach(el => el.remove());
 
-      // Remove HTML comments
       const walker = document.createTreeWalker(container, NodeFilter.SHOW_COMMENT, null, false);
       const comments = [];
       let currentNode;
@@ -3650,7 +3810,6 @@
       const allEls = Array.from(container.querySelectorAll('*'));
       for (const el of allEls) {
         if (!allowedTags.has(el.tagName)) {
-          // Unwrap unknown formatting containers while preserving their children
           const parent = el.parentNode;
           if (parent) {
             while (el.firstChild) parent.insertBefore(el.firstChild, el);
@@ -3659,7 +3818,6 @@
           continue;
         }
 
-        // Preserve clean alignment if present, remove messy Word/Docs inline styles
         const textAlign = el.style && el.style.textAlign ? el.style.textAlign : '';
         const imgWidth = el.tagName === 'IMG' && el.style && el.style.width ? el.style.width : '';
         Array.from(el.attributes).forEach(attr => {
@@ -3676,7 +3834,6 @@
         }
       }
 
-      // Process & compress embedded images inside pasted HTML
       const imgs = Array.from(container.querySelectorAll('img'));
       for (const img of imgs) {
         const src = img.getAttribute('src') || '';
@@ -3738,6 +3895,7 @@
       state.selectedEditorImageEl = null;
       const tools = document.getElementById('editor-img-tools');
       if (tools) tools.classList.add('hidden');
+      updateEditorCharCounter();
       showToast('ลบรูปภาพที่เลือกออกจากเนื้อหาแล้ว', 'info');
     }
 
@@ -3859,6 +4017,12 @@
       if (!plainTextCheck && !hasImgCheck) {
         showToast('กรุณากรอกเนื้อหาความรู้หรือวางรูปภาพประกอบบทเรียนก่อนบันทึก', 'warning');
         if (editor) editor.focus();
+        return;
+      }
+
+      const htmlWithoutBase64 = editorHtml.replace(/data:image\/[^"']+/gi, '[IMG]');
+      if (htmlWithoutBase64.length > 180000) {
+        showToast('เนื้อหาข้อความในเรื่องนี้ยาวเกิน 180,000 ตัวอักษร กรุณาแบ่งเนื้อหาออกเป็นเรื่องย่อยเพิ่มเติม', 'warning');
         return;
       }
 
