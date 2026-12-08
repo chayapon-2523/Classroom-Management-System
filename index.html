@@ -86,6 +86,56 @@
       from { opacity: 0; transform: translateY(6px); }
       to { opacity: 1; transform: translateY(0); }
     }
+
+    /* Rich Text Lesson Editor & Student Lesson Viewer Styling */
+    .rich-lesson-editor:empty:before {
+      content: attr(data-placeholder);
+      color: #94a3b8;
+      pointer-events: none;
+      display: block;
+    }
+    .rich-lesson-editor h1, .rich-lesson-view h1 { font-size: 1.4rem; font-weight: 700; color: #1e1b4b; margin: 0.75rem 0 0.4rem; }
+    .rich-lesson-editor h2, .rich-lesson-view h2 { font-size: 1.25rem; font-weight: 700; color: #1e293b; margin: 0.7rem 0 0.35rem; }
+    .rich-lesson-editor h3, .rich-lesson-view h3,
+    .rich-lesson-editor h4, .rich-lesson-view h4 { font-size: 1.1rem; font-weight: 700; color: #312e81; margin: 0.6rem 0 0.3rem; }
+    .rich-lesson-editor p, .rich-lesson-view p { margin: 0.45rem 0; line-height: 1.75; }
+    .rich-lesson-editor ul, .rich-lesson-view ul { list-style-type: disc; padding-left: 1.5rem; margin: 0.5rem 0; }
+    .rich-lesson-editor ol, .rich-lesson-view ol { list-style-type: decimal; padding-left: 1.5rem; margin: 0.5rem 0; }
+    .rich-lesson-editor li, .rich-lesson-view li { margin: 0.25rem 0; }
+    .rich-lesson-editor img, .rich-lesson-view img {
+      max-width: 100%;
+      height: auto;
+      border-radius: 0.85rem;
+      margin: 0.75rem 0;
+      border: 1px solid #e2e8f0;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+    }
+    .rich-lesson-editor img {
+      cursor: pointer;
+      transition: outline 0.15s ease, transform 0.15s ease;
+    }
+    .rich-lesson-editor img.selected-editor-img {
+      outline: 3px solid #4f46e5;
+      outline-offset: 2px;
+    }
+    .rich-lesson-view img {
+      cursor: zoom-in;
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+    }
+    .rich-lesson-view img:hover {
+      box-shadow: 0 6px 18px rgba(79, 70, 229, 0.15);
+    }
+    .rich-lesson-editor table, .rich-lesson-view table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 0.75rem 0;
+      font-size: 0.9rem;
+    }
+    .rich-lesson-editor th, .rich-lesson-editor td,
+    .rich-lesson-view th, .rich-lesson-view td {
+      border: 1px solid #cbd5e1;
+      padding: 0.5rem 0.75rem;
+    }
   </style>
 </head>
 <body class="text-slate-800 antialiased overflow-x-hidden">
@@ -332,7 +382,7 @@
     </div>
   </div>
 
-  <!-- 3. PDF / Print Preview Modal (Used for Worksheets, Quiz Certs, and Activity Reports) -->
+  <!-- 3. PDF / Print Preview Modal (Used for Worksheets, Quiz Certs, Image Zoom, and Activity Reports) -->
   <div id="pdf-modal" class="fixed inset-0 z-50 hidden items-center justify-center p-2 sm:p-4 bg-slate-900/70 backdrop-blur-sm">
     <div class="bg-slate-100 rounded-3xl max-w-4xl w-full max-h-[92vh] flex flex-col shadow-2xl overflow-hidden fade-in">
       <!-- Modal Toolbar -->
@@ -395,7 +445,7 @@
       selectedCourseSubTab: 'lesson', // 'lesson' | 'worksheet' | 'quiz'
       selectedAdminTab: 'cloud', // 'cloud' | 'semesters' | 'students' | 'courses' | 'quizzes' | 'announcements' | 'records'
 
-      scriptUrl: DEFAULT_SCRIPT_URL, // Google Apps Script Web App URL
+      scriptUrl: DEFAULT_SCRIPT_URL,
       isCloudConnected: false,
       isSyncing: false,
 
@@ -432,6 +482,7 @@
       editingCourseId: null,
       editingTopicId: null,
       selectedAdminCourseIdForTopic: '',
+      selectedEditorImageEl: null,
 
       // Admin Student Filter
       adminStudentFilterSem: 'ALL',
@@ -478,8 +529,8 @@
               id: 't-101-1',
               title: 'เรื่องที่ 1: การอ่านจับใจความสำคัญและการเขียนสื่อสาร',
               lessonContent: `<h4>เรื่องที่ 1: การอ่านจับใจความสำคัญและการเขียนสื่อสาร</h4>
-                <p class="mt-2">การอ่านจับใจความสำคัญ คือ การอ่านเพื่อค้นหาสาระสำคัญของเรื่องที่อ่านว่า <strong>ใคร ทำอะไร ที่ไหน เมื่อไร อย่างไร</strong> เพื่อให้สามารถสรุปเรื่องราวและนำไปใช้ประโยชน์ในชีวิตประจำวันได้อย่างถูกต้อง</p>
-                <ul class="list-disc pl-5 mt-3 space-y-1">
+                <p>การอ่านจับใจความสำคัญ คือ การอ่านเพื่อค้นหาสาระสำคัญของเรื่องที่อ่านว่า <strong>ใคร ทำอะไร ที่ไหน เมื่อไร อย่างไร</strong> เพื่อให้สามารถสรุปเรื่องราวและนำไปใช้ประโยชน์ในชีวิตประจำวันได้อย่างถูกต้อง</p>
+                <ul>
                   <li>ตั้งจุดมุ่งหมายในการอ่านให้ชัดเจน</li>
                   <li>อ่านผ่านๆ หนึ่งรอบเพื่อจับโครงเรื่องหลัก</li>
                   <li>ขีดเส้นใต้หรือจดบันทึกคำสำคัญ (Keywords)</li>
@@ -514,8 +565,8 @@
               id: 't-201-1',
               title: 'เรื่องที่ 1: กระบวนการทางวิทยาศาสตร์และเทคโนโลยี',
               lessonContent: `<h4>เรื่องที่ 1: กระบวนการทางวิทยาศาสตร์และเทคโนโลยี</h4>
-                <p class="mt-2">กระบวนการทางวิทยาศาสตร์ (Scientific Method) เป็นวิธีการค้นหาความรู้ทางวิทยาศาสตร์อย่างเป็นระบบ มี 5 ขั้นตอนหลัก ได้แก่:</p>
-                <ol class="list-decimal pl-5 mt-3 space-y-1">
+                <p>กระบวนการทางวิทยาศาสตร์ (Scientific Method) เป็นวิธีการค้นหาความรู้ทางวิทยาศาสตร์อย่างเป็นระบบ มี 5 ขั้นตอนหลัก ได้แก่:</p>
+                <ol>
                   <li><strong>การกำหนดปัญหา:</strong> สังเกตและตั้งคำถามจากสิ่งที่สงสัย</li>
                   <li><strong>การตั้งสมมติฐาน:</strong> คาดคะเนคำตอบล่วงหน้าอย่างมีเหตุผล</li>
                   <li><strong>การทดลองและรวบรวมข้อมูล:</strong> ออกแบบการทดลองเพื่อทดสอบสมมติฐาน</li>
@@ -550,7 +601,7 @@
               id: 't-301-1',
               title: 'เรื่องที่ 1: การเรียนรู้ด้วยตนเอง (Self-Directed Learning)',
               lessonContent: `<h4>เรื่องที่ 1: การเรียนรู้ด้วยตนเอง (Self-Directed Learning)</h4>
-                <p class="mt-2">การเรียนรู้ด้วยตนเอง คือ กระบวนการเรียนรู้ที่ผู้เรียนริเริ่มการเรียนรู้ด้วยตนเองตามความสนใจและความถนัด มีการกำหนดเป้าหมาย วางแผน แสวงหาแหล่งเรียนรู้ และประเมินผลการเรียนรู้ด้วยตนเอง</p>
+                <p>การเรียนรู้ด้วยตนเอง คือ กระบวนการเรียนรู้ที่ผู้เรียนริเริ่มการเรียนรู้ด้วยตนเองตามความสนใจและความถนัด มีการกำหนดเป้าหมาย วางแผน แสวงหาแหล่งเรียนรู้ และประเมินผลการเรียนรู้ด้วยตนเอง</p>
                 <div class="mt-3 p-3 bg-violet-50 border border-violet-200 rounded-xl text-sm text-violet-900">
                   <strong>หัวใจสำคัญ:</strong> ผู้เรียนยุคใหม่ต้องรู้จักใช้เทคโนโลยีดิจิทัล แหล่งเรียนรู้ในชุมชน และภูมิปัญญาท้องถิ่นให้เกิดประโยชน์สูงสุด
                 </div>`,
@@ -573,7 +624,7 @@
               id: 't-301-2',
               title: 'เรื่องที่ 2: การใช้แหล่งเรียนรู้และการจัดการความรู้',
               lessonContent: `<h4>เรื่องที่ 2: การใช้แหล่งเรียนรู้และการจัดการความรู้</h4>
-                <p class="mt-2">แหล่งเรียนรู้ในชุมชนและสื่อออนไลน์ช่วยส่งเสริมให้ผู้เรียนเข้าถึงองค์ความรู้ใหม่ๆ ได้ตลอดเวลา การจัดการความรู้ (KM) เป็นการรวบรวมความรู้จากประสบการณ์มาแลกเปลี่ยนและต่อยอดให้เกิดประโยชน์สูงสุด</p>`,
+                <p>แหล่งเรียนรู้ในชุมชนและสื่อออนไลน์ช่วยส่งเสริมให้ผู้เรียนเข้าถึงองค์ความรู้ใหม่ๆ ได้ตลอดเวลา การจัดการความรู้ (KM) เป็นการรวบรวมความรู้จากประสบการณ์มาแลกเปลี่ยนและต่อยอดให้เกิดประโยชน์สูงสุด</p>`,
               lessonImages: [],
               videoUrl: '',
               worksheetTitle: 'ใบงานที่ 2 เรื่อง การจัดการความรู้ในชุมชน',
@@ -601,7 +652,6 @@
       if (s.startsWith("'")) s = s.slice(1).trim();
       if (/^[12]\/\d{4}$/.test(s)) return s;
 
-      // Recover "2/2569" or "1/2570" if Google Sheets auto-converted it to an ISO Date string
       const isoMatch = s.match(/^(\d{4})-(\d{2})-(\d{2})T/);
       if (isoMatch) {
         const d = new Date(s);
@@ -616,7 +666,6 @@
         }
       }
 
-      // Recover from slash date like "2/1/2569" or "01/02/2569"
       const slashDateMatch = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
       if (slashDateMatch) {
         const p1 = parseInt(slashDateMatch[1], 10);
@@ -630,12 +679,32 @@
     }
 
     function normalizeLevelValue(val) {
-      let s = String(val || '').trim().replace(/^ระดับ/, '').trim();
+      let s = String(val || '').trim().replace(/^ระดับ\s*/g, '').trim();
       if (!s) return 'ประถมศึกษา';
       if (s.includes('ประถม')) return 'ประถมศึกษา';
       if (s.includes('ต้น')) return 'มัธยมศึกษาตอนต้น';
       if (s.includes('ปลาย')) return 'มัธยมศึกษาตอนปลาย';
       return s;
+    }
+
+    function normalizeGender(raw) {
+      const s = String(raw || '').trim();
+      if (s === 'หญิง' || s === 'ญ' || s.toLowerCase() === 'female') return 'หญิง';
+      return 'ชาย';
+    }
+
+    function formatThaiDateDisplay(raw) {
+      const s = String(raw || '').trim();
+      if (!/^\d{4}-\d{2}-\d{2}T/.test(s)) return s;
+      const d = new Date(s);
+      if (isNaN(d.getTime())) return s;
+      const thaiMonths = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
+      const bkk = new Date(d.getTime() + 7 * 60 * 60 * 1000);
+      const day = bkk.getUTCDate();
+      const month = thaiMonths[bkk.getUTCMonth()];
+      let year = bkk.getUTCFullYear();
+      if (year < 2400) year += 543;
+      return `${day} ${month} ${year}`;
     }
 
     function normalizeStudentRecord(raw) {
@@ -647,7 +716,7 @@
         semester: normalizeSemesterValue(raw.semester || raw['ภาคเรียน']),
         level: normalizeLevelValue(raw.level || raw['ระดับชั้น'] || raw['ระดับ']),
         name,
-        gender: String(raw.gender || raw['เพศ'] || 'ชาย').trim(),
+        gender: normalizeGender(raw.gender || raw['เพศ'] || 'ชาย'),
         subjects: String(raw.subjects || raw['รายวิชาที่ลงทะเบียน'] || raw['รายวิชา'] || '-').trim(),
         grade: String(raw.grade || raw['ผลการเรียน'] || '-').trim(),
         moral: String(raw.moral || raw['ผลการประเมินคุณธรรม'] || raw['คุณธรรม'] || 'ดี').trim(),
@@ -658,6 +727,82 @@
     function normalizeAllStudents() {
       if (!Array.isArray(state.students)) state.students = [];
       state.students = state.students.map(normalizeStudentRecord).filter(Boolean);
+    }
+
+    function normalizeCourse(c) {
+      if (!c) return c;
+      c.semester = normalizeSemesterValue(c.semester);
+      c.level = normalizeLevelValue(c.level);
+      if (!Array.isArray(c.topics)) {
+        const hasLegacy = c.lessonContent || (c.worksheetQuestions && c.worksheetQuestions.length) || (c.quiz && c.quiz.length);
+        c.topics = hasLegacy ? [{
+          id: 't-' + (c.id || Date.now()),
+          title: 'เรื่องที่ 1: ' + (c.name || 'เนื้อหาบทเรียน'),
+          lessonContent: c.lessonContent || '<p>เนื้อหาบทเรียน</p>',
+          lessonImages: Array.isArray(c.lessonImages) ? c.lessonImages : [],
+          videoUrl: c.videoUrl || '',
+          worksheetTitle: c.worksheetTitle || 'ใบงานประจำบทเรียน',
+          worksheetQuestions: Array.isArray(c.worksheetQuestions) ? c.worksheetQuestions : [],
+          quiz: Array.isArray(c.quiz) ? c.quiz : []
+        }] : [];
+      } else {
+        c.topics = c.topics.map((t, idx) => ({
+          id: t.id || `t-${c.id}-${idx + 1}`,
+          title: t.title || `เรื่องที่ ${idx + 1}`,
+          lessonContent: t.lessonContent || '',
+          lessonImages: Array.isArray(t.lessonImages) ? t.lessonImages : [],
+          videoUrl: t.videoUrl || '',
+          worksheetTitle: t.worksheetTitle || '',
+          worksheetQuestions: Array.isArray(t.worksheetQuestions) ? t.worksheetQuestions : [],
+          quiz: Array.isArray(t.quiz) ? t.quiz : []
+        }));
+      }
+      return c;
+    }
+
+    function normalizeAllCourses() {
+      if (!Array.isArray(state.courses)) state.courses = [];
+      state.courses = state.courses.map(normalizeCourse);
+    }
+
+    function normalizeAllData() {
+      normalizeAllStudents();
+      normalizeAllCourses();
+
+      const discoveredSemesters = new Set((state.semesters || []).map(normalizeSemesterValue));
+      state.students.forEach(s => discoveredSemesters.add(s.semester));
+      state.courses.forEach(c => discoveredSemesters.add(c.semester));
+
+      state.checkins = (Array.isArray(state.checkins) ? state.checkins : []).map(c => {
+        const sem = normalizeSemesterValue(c.semester);
+        discoveredSemesters.add(sem);
+        return { ...c, semester: sem, level: normalizeLevelValue(c.level) };
+      });
+
+      state.announcements = (Array.isArray(state.announcements) ? state.announcements : []).map(a => ({
+        ...a,
+        date: formatThaiDateDisplay(a.date)
+      }));
+
+      state.examResults = (Array.isArray(state.examResults) ? state.examResults : []).map(r => ({
+        ...r,
+        semester: normalizeSemesterValue(r.semester),
+        level: normalizeLevelValue(r.level),
+        date: formatThaiDateDisplay(r.date),
+        passed: r.passed === true || String(r.passed).toLowerCase() === 'true'
+      }));
+
+      state.activityReports = (Array.isArray(state.activityReports) ? state.activityReports : []).map(a => ({
+        ...a,
+        semester: normalizeSemesterValue(a.semester),
+        level: normalizeLevelValue(a.level),
+        dateThai: formatThaiDateDisplay(a.dateThai)
+      }));
+
+      state.semesters = sortSemesters([...discoveredSemesters]);
+      if (state.activeSemester !== 'ALL') {
+        state.activeSemester = normalizeSemesterValue(state.activeSemester);
+      }
     }
 
     // =========================================================================
@@ -792,8 +937,10 @@
       '  const headers = ["id","code","name","semester","level","teacher","topicsJson","lessonContent","lessonImagesJson","videoUrl","worksheetTitle","worksheetQuestionsJson","quizJson"];',
       '  const mapped = courses.map(c => {',
       '    const topics = (c.topics || []).map((t, tIdx) => {',
-      '      const savedTopicImgs = saveCourseImagesToDrive(t.lessonImages || [], (c.code || "course") + "_T" + (tIdx + 1));',
-      '      return Object.assign({}, t, { lessonImages: savedTopicImgs });',
+      '      const prefix = (c.code || "course") + "_T" + (tIdx + 1);',
+      '      const savedTopicImgs = saveCourseImagesToDrive(t.lessonImages || [], prefix);',
+      '      const savedInlineHtml = replaceInlineBase64WithDrive(t.lessonContent || "", prefix + "_inline");',
+      '      return Object.assign({}, t, { lessonImages: savedTopicImgs, lessonContent: savedInlineHtml });',
       '    });',
       '    return {',
       '      id: c.id || "",',
@@ -812,6 +959,16 @@
       '    };',
       '  });',
       '  writeSheetObjects(ss, "Courses", headers, mapped);',
+      '}',
+      '',
+      'function replaceInlineBase64WithDrive(html, prefix) {',
+      '  if (!html || html.indexOf("data:image") === -1) return html;',
+      '  let idx = 0;',
+      '  return html.replace(/src=["\'](data:image\\/[^"\']+)["\']/gi, function(match, dataUrl) {',
+      '    idx++;',
+      '    const uploaded = saveCourseImagesToDrive([dataUrl], prefix + "_" + idx);',
+      '    return uploaded && uploaded[0] ? \'src="\' + uploaded[0] + \'"\' : match;',
+      '  });',
       '}',
       '',
       'function readCoursesSheet(ss) {',
@@ -915,45 +1072,7 @@
       } catch (e) {
         console.warn('LocalStorage load warning:', e);
       }
-      normalizeAllStudents();
-      normalizeAllCourses();
-    }
-
-    // แปลงข้อมูลรายวิชาเก่าให้เป็นโครงสร้างใหม่แบบ 1 รายวิชา มีหลายเรื่อง (topics) อัตโนมัติ
-    function normalizeCourse(c) {
-      if (!c) return c;
-      c.semester = normalizeSemesterValue(c.semester);
-      c.level = normalizeLevelValue(c.level);
-      if (!Array.isArray(c.topics)) {
-        const hasLegacy = c.lessonContent || (c.worksheetQuestions && c.worksheetQuestions.length) || (c.quiz && c.quiz.length);
-        c.topics = hasLegacy ? [{
-          id: 't-' + (c.id || Date.now()),
-          title: 'เรื่องที่ 1: ' + (c.name || 'เนื้อหาบทเรียน'),
-          lessonContent: c.lessonContent || '<p>เนื้อหาบทเรียน</p>',
-          lessonImages: Array.isArray(c.lessonImages) ? c.lessonImages : [],
-          videoUrl: c.videoUrl || '',
-          worksheetTitle: c.worksheetTitle || 'ใบงานประจำบทเรียน',
-          worksheetQuestions: Array.isArray(c.worksheetQuestions) ? c.worksheetQuestions : [],
-          quiz: Array.isArray(c.quiz) ? c.quiz : []
-        }] : [];
-      } else {
-        c.topics = c.topics.map((t, idx) => ({
-          id: t.id || `t-${c.id}-${idx + 1}`,
-          title: t.title || `เรื่องที่ ${idx + 1}`,
-          lessonContent: t.lessonContent || '',
-          lessonImages: Array.isArray(t.lessonImages) ? t.lessonImages : [],
-          videoUrl: t.videoUrl || '',
-          worksheetTitle: t.worksheetTitle || '',
-          worksheetQuestions: Array.isArray(t.worksheetQuestions) ? t.worksheetQuestions : [],
-          quiz: Array.isArray(t.quiz) ? t.quiz : []
-        }));
-      }
-      return c;
-    }
-
-    function normalizeAllCourses() {
-      if (!Array.isArray(state.courses)) state.courses = [];
-      state.courses = state.courses.map(normalizeCourse);
+      normalizeAllData();
     }
 
     // =========================================================================
@@ -999,13 +1118,14 @@
     }
 
     function applyAutoSemesterIfEnabled() {
-      if (!state.autoSemesterMode) return;
-      const autoSem = getAutoCurrentSemester();
-      if (!state.semesters.includes(autoSem)) {
-        state.semesters.push(autoSem);
+      if (state.autoSemesterMode) {
+        const autoSem = getAutoCurrentSemester();
+        if (!state.semesters.includes(autoSem)) {
+          state.semesters.push(autoSem);
+        }
+        state.semesters = sortSemesters(state.semesters);
+        state.activeSemester = autoSem;
       }
-      state.semesters = sortSemesters(state.semesters);
-      state.activeSemester = autoSem;
     }
 
     function updateCloudStatusUI() {
@@ -1091,25 +1211,11 @@
           }
           if (Array.isArray(data.courses) && data.courses.length) state.courses = data.courses;
           if (Array.isArray(data.announcements) && data.announcements.length) state.announcements = data.announcements;
-          if (Array.isArray(data.checkins) && data.checkins.length) {
-            state.checkins = data.checkins.map(c => ({
-              ...c,
-              level: normalizeLevelValue(c.level),
-              semester: normalizeSemesterValue(c.semester)
-            }));
-          }
-          if (Array.isArray(data.examResults)) {
-            state.examResults = data.examResults.map(r => ({
-              ...r,
-              level: normalizeLevelValue(r.level),
-              semester: normalizeSemesterValue(r.semester),
-              passed: r.passed === true || String(r.passed).toLowerCase() === 'true'
-            }));
-          }
+          if (Array.isArray(data.checkins) && data.checkins.length) state.checkins = data.checkins;
+          if (Array.isArray(data.examResults)) state.examResults = data.examResults;
           if (Array.isArray(data.activityReports)) state.activityReports = data.activityReports;
 
-          normalizeAllStudents();
-          normalizeAllCourses();
+          normalizeAllData();
           applyAutoSemesterIfEnabled();
           state.isCloudConnected = true;
           saveLocalState();
@@ -1227,7 +1333,9 @@
       if (preNnetEl) preNnetEl.href = state.preNnetUrl || 'https://n-net.niets.or.th/';
 
       const headerSem = document.getElementById('header-semester-label');
-      if (headerSem) headerSem.textContent = `ภาคเรียนที่ ${state.activeSemester}`;
+      if (headerSem) {
+        headerSem.textContent = state.activeSemester === 'ALL' ? 'ทุกภาคเรียน' : `ภาคเรียนที่ ${state.activeSemester}`;
+      }
 
       const badge = document.getElementById('sidebar-student-badge');
       const nameEl = document.getElementById('sidebar-student-name');
@@ -1290,7 +1398,7 @@
         toast.style.opacity = '0';
         toast.style.transition = 'opacity 0.3s ease';
         setTimeout(() => toast.remove(), 300);
-      }, 3500);
+      }, 3800);
     }
 
     // =========================================================================
@@ -1325,7 +1433,7 @@
         id: Date.now(),
         name,
         level,
-        semester: state.activeSemester,
+        semester: state.activeSemester === 'ALL' ? getAutoCurrentSemester() : state.activeSemester,
         time: timeStr
       };
       state.checkins.unshift(entry);
@@ -1384,21 +1492,26 @@
       saveLocalState();
       updateActiveNav();
       renderCurrentView();
-      showToast(`สลับการแสดงผลเป็นภาคเรียนที่ ${sem}`, 'info');
+      showToast(sem === 'ALL' ? 'แสดงผลข้อมูลทุกภาคเรียน' : `สลับการแสดงผลเป็นภาคเรียนที่ ${sem}`, 'info');
     }
 
     // =========================================================================
-    // 5. VIEW: DASHBOARD (NO BAR CHART)
+    // 5. VIEW: DASHBOARD
     // =========================================================================
     function renderDashboard(container) {
-      const semStudents = state.students.filter(s => s.semester === state.activeSemester);
+      const isAllSem = state.activeSemester === 'ALL';
+      const semStudents = isAllSem
+        ? state.students
+        : state.students.filter(s => s.semester === state.activeSemester);
       const totalStudents = semStudents.length;
       const totalMale = semStudents.filter(s => s.gender === 'ชาย').length;
       const totalFemale = semStudents.filter(s => s.gender === 'หญิง').length;
-      const semCheckins = state.checkins.filter(c => c.semester === state.activeSemester);
+      const semCheckins = isAllSem
+        ? state.checkins
+        : state.checkins.filter(c => c.semester === state.activeSemester);
 
       const levelStats = LEVELS.map(level => {
-        const list = semStudents.filter(s => s.level === level);
+        const list = semStudents.filter(s => normalizeLevelValue(s.level) === level);
         return {
           level,
           theme: LEVEL_THEME[level],
@@ -1425,6 +1538,7 @@
                 <label class="block text-[10px] text-indigo-200">เลือกภาคเรียนที่แสดงผล</label>
                 <select onchange="changeSemester(this.value)" class="bg-white text-slate-800 font-bold text-xs sm:text-sm rounded-xl px-3 py-1.5 mt-0.5 outline-none cursor-pointer">
                   ${state.semesters.map(sem => `<option value="${sem}" ${sem === state.activeSemester ? 'selected' : ''}>ภาคเรียนที่ ${sem}</option>`).join('')}
+                  <option value="ALL" ${state.activeSemester === 'ALL' ? 'selected' : ''}>ทุกภาคเรียน (${state.students.length} คน)</option>
                 </select>
               </div>
             </div>
@@ -1435,7 +1549,7 @@
             <!-- Total Students Card -->
             <div class="bg-gradient-to-br from-indigo-600 to-indigo-700 text-white rounded-3xl p-5 shadow-md">
               <div class="flex items-center justify-between mb-3">
-                <span class="text-xs font-semibold text-indigo-100">ผู้เรียนทั้งหมดในภาคเรียน</span>
+                <span class="text-xs font-semibold text-indigo-100">${isAllSem ? 'ผู้เรียนทั้งหมดทุกภาคเรียน' : `ผู้เรียนในภาคเรียน ${state.activeSemester}`}</span>
                 <div class="w-10 h-10 rounded-2xl bg-white/20 flex items-center justify-center">
                   <i class="fa-solid fa-users text-lg"></i>
                 </div>
@@ -1465,7 +1579,7 @@
             `).join('')}
           </div>
 
-          <!-- Bottom Row: Announcements + Recent Check-ins (Balanced Layout) -->
+          <!-- Bottom Row: Announcements + Recent Check-ins -->
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             <!-- Announcements Box -->
             <div class="lg:col-span-7 bg-white rounded-3xl p-5 sm:p-6 border border-slate-100 shadow-sm">
@@ -1507,7 +1621,7 @@
               <!-- Compact Check-in Summary by Level -->
               <div class="grid grid-cols-3 gap-2 mb-4">
                 ${LEVELS.map(lvl => {
-                  const count = semCheckins.filter(c => c.level === lvl).length;
+                  const count = semCheckins.filter(c => normalizeLevelValue(c.level) === lvl).length;
                   const th = LEVEL_THEME[lvl];
                   const shortName = lvl === 'ประถมศึกษา' ? 'ประถม' : (lvl === 'มัธยมศึกษาตอนต้น' ? 'ม.ต้น' : 'ม.ปลาย');
                   return `
@@ -1521,7 +1635,8 @@
 
               <div class="space-y-2.5 max-h-80 overflow-y-auto pr-1">
                 ${semCheckins.length === 0 ? '<p class="text-sm text-slate-400 text-center py-6">ยังไม่มีผู้ลงทะเบียนเข้าเรียนในภาคเรียนนี้</p>' : semCheckins.slice(0, 10).map(c => {
-                  const th = LEVEL_THEME[c.level] || LEVEL_THEME['ประถมศึกษา'];
+                  const normLvl = normalizeLevelValue(c.level);
+                  const th = LEVEL_THEME[normLvl] || LEVEL_THEME['ประถมศึกษา'];
                   return `
                     <div class="flex items-center gap-3 p-3 rounded-2xl bg-slate-50 border border-slate-100">
                       <div class="w-9 h-9 rounded-xl ${th.light} ${th.text} flex items-center justify-center shrink-0">
@@ -1529,7 +1644,7 @@
                       </div>
                       <div class="min-w-0 flex-1">
                         <p class="text-xs font-bold text-slate-800 truncate">${c.name}</p>
-                        <p class="text-[11px] text-slate-500">ระดับ${c.level}</p>
+                        <p class="text-[11px] text-slate-500">ระดับ${normLvl}</p>
                       </div>
                       <span class="text-[10px] font-medium text-slate-400 shrink-0">${c.time}</span>
                     </div>
@@ -1549,14 +1664,14 @@
       const lvl = state.selectedLevel;
       const th = LEVEL_THEME[lvl];
 
-      // If a specific course is selected, show the Course Learning View
       if (state.selectedCourseId) {
         renderCourseDetail(container);
         return;
       }
 
-      const students = state.students.filter(s => s.semester === state.activeSemester && s.level === lvl);
-      const courses = state.courses.filter(c => c.semester === state.activeSemester && c.level === lvl);
+      const isAllSem = state.activeSemester === 'ALL';
+      const students = state.students.filter(s => (isAllSem || s.semester === state.activeSemester) && normalizeLevelValue(s.level) === lvl);
+      const courses = state.courses.filter(c => (isAllSem || c.semester === state.activeSemester) && normalizeLevelValue(c.level) === lvl);
 
       container.innerHTML = `
         <div class="space-y-6 fade-in">
@@ -1575,6 +1690,7 @@
               <span class="text-xs font-medium pl-1">ภาคเรียน:</span>
               <select onchange="changeSemester(this.value)" class="bg-white text-slate-800 font-bold text-xs sm:text-sm rounded-xl px-3 py-1.5 outline-none cursor-pointer">
                 ${state.semesters.map(sem => `<option value="${sem}" ${sem === state.activeSemester ? 'selected' : ''}>${sem}</option>`).join('')}
+                <option value="ALL" ${state.activeSemester === 'ALL' ? 'selected' : ''}>ทุกภาคเรียน</option>
               </select>
             </div>
           </div>
@@ -1670,6 +1786,13 @@
       });
     }
 
+    function countImagesInTopic(t) {
+      const legacyCount = (t.lessonImages && t.lessonImages.length) || 0;
+      const inlineMatches = String(t.lessonContent || '').match(/<img\b/gi);
+      const inlineCount = inlineMatches ? inlineMatches.length : 0;
+      return legacyCount + inlineCount;
+    }
+
     function renderCoursesTabHTML(courses, th) {
       if (courses.length === 0) {
         return `
@@ -1687,7 +1810,7 @@
             const topics = Array.isArray(c.topics) ? c.topics : [];
             const totalWorksheets = topics.filter(t => t.worksheetQuestions && t.worksheetQuestions.length > 0).length;
             const totalQuizCount = topics.reduce((sum, t) => sum + ((t.quiz && t.quiz.length) || 0), 0);
-            const totalImages = topics.reduce((sum, t) => sum + ((t.lessonImages && t.lessonImages.length) || 0), 0);
+            const totalImages = topics.reduce((sum, t) => sum + countImagesInTopic(t), 0);
             return `
               <div class="bg-white rounded-3xl p-5 border border-slate-100 shadow-sm hover:shadow-lg transition-all flex flex-col justify-between group">
                 <div>
@@ -1801,29 +1924,32 @@
                 </div>
               ` : `
                 <div class="grid grid-cols-1 gap-3.5">
-                  ${topics.map((t, idx) => `
-                    <div onclick="openTopic('${t.id}')" class="cursor-pointer group p-4 sm:p-5 rounded-2xl bg-slate-50 hover:bg-white border border-slate-200/80 hover:border-indigo-300 hover:shadow-md transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                      <div class="flex items-start gap-3.5 min-w-0">
-                        <div class="w-11 h-11 rounded-2xl ${th.bg} text-white font-bold text-base flex items-center justify-center shrink-0 shadow-sm">
-                          ${idx + 1}
-                        </div>
-                        <div class="min-w-0">
-                          <h4 class="font-bold text-slate-800 text-sm sm:text-base group-hover:text-indigo-700 transition-colors">${t.title}</h4>
-                          <div class="mt-2 flex flex-wrap gap-2 text-[11px] font-medium">
-                            <span class="px-2.5 py-0.5 rounded-lg bg-indigo-50 text-indigo-700"><i class="fa-solid fa-book-open mr-1"></i>เนื้อหาความรู้</span>
-                            ${(t.lessonImages && t.lessonImages.length) ? `<span class="px-2.5 py-0.5 rounded-lg bg-sky-50 text-sky-700"><i class="fa-regular fa-image mr-1"></i>รูปภาพ ${t.lessonImages.length} ภาพ</span>` : ''}
-                            ${t.videoUrl ? `<span class="px-2.5 py-0.5 rounded-lg bg-rose-50 text-rose-700"><i class="fa-brands fa-youtube mr-1"></i>วิดีโอ</span>` : ''}
-                            <span class="px-2.5 py-0.5 rounded-lg bg-amber-50 text-amber-700"><i class="fa-solid fa-pen-to-square mr-1"></i>ใบงาน ${(t.worksheetQuestions && t.worksheetQuestions.length) || 0} ข้อ</span>
-                            <span class="px-2.5 py-0.5 rounded-lg bg-emerald-50 text-emerald-700"><i class="fa-solid fa-clipboard-check mr-1"></i>แบบทดสอบ ${(t.quiz && t.quiz.length) || 0} ข้อ</span>
+                  ${topics.map((t, idx) => {
+                    const imgTotal = countImagesInTopic(t);
+                    return `
+                      <div onclick="openTopic('${t.id}')" class="cursor-pointer group p-4 sm:p-5 rounded-2xl bg-slate-50 hover:bg-white border border-slate-200/80 hover:border-indigo-300 hover:shadow-md transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div class="flex items-start gap-3.5 min-w-0">
+                          <div class="w-11 h-11 rounded-2xl ${th.bg} text-white font-bold text-base flex items-center justify-center shrink-0 shadow-sm">
+                            ${idx + 1}
+                          </div>
+                          <div class="min-w-0">
+                            <h4 class="font-bold text-slate-800 text-sm sm:text-base group-hover:text-indigo-700 transition-colors">${t.title}</h4>
+                            <div class="mt-2 flex flex-wrap gap-2 text-[11px] font-medium">
+                              <span class="px-2.5 py-0.5 rounded-lg bg-indigo-50 text-indigo-700"><i class="fa-solid fa-book-open mr-1"></i>เนื้อหาความรู้</span>
+                              ${imgTotal > 0 ? `<span class="px-2.5 py-0.5 rounded-lg bg-sky-50 text-sky-700"><i class="fa-regular fa-image mr-1"></i>รูปภาพ ${imgTotal} ภาพ</span>` : ''}
+                              ${t.videoUrl ? `<span class="px-2.5 py-0.5 rounded-lg bg-rose-50 text-rose-700"><i class="fa-brands fa-youtube mr-1"></i>วิดีโอ</span>` : ''}
+                              <span class="px-2.5 py-0.5 rounded-lg bg-amber-50 text-amber-700"><i class="fa-solid fa-pen-to-square mr-1"></i>ใบงาน ${(t.worksheetQuestions && t.worksheetQuestions.length) || 0} ข้อ</span>
+                              <span class="px-2.5 py-0.5 rounded-lg bg-emerald-50 text-emerald-700"><i class="fa-solid fa-clipboard-check mr-1"></i>แบบทดสอบ ${(t.quiz && t.quiz.length) || 0} ข้อ</span>
+                            </div>
                           </div>
                         </div>
+                        <button type="button" class="px-4 py-2.5 rounded-xl bg-indigo-600 group-hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold shadow-sm flex items-center justify-center gap-2 shrink-0 transition-colors">
+                          <span>เข้าเรียนเรื่องนี้</span>
+                          <i class="fa-solid fa-arrow-right"></i>
+                        </button>
                       </div>
-                      <button type="button" class="px-4 py-2.5 rounded-xl bg-indigo-600 group-hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold shadow-sm flex items-center justify-center gap-2 shrink-0 transition-colors">
-                        <span>เข้าเรียนเรื่องนี้</span>
-                        <i class="fa-solid fa-arrow-right"></i>
-                      </button>
-                    </div>
-                  `).join('')}
+                    `;
+                  }).join('')}
                 </div>
               `}
             </div>
@@ -1886,22 +2012,28 @@
       `;
     }
 
+    function handleStudentLessonClick(e) {
+      if (e.target && e.target.tagName === 'IMG') {
+        openLessonImagePreview(e.target.src, 'ประกอบบทเรียน');
+      }
+    }
+
     function renderLessonHTML(course, topic) {
-      const images = Array.isArray(topic.lessonImages) ? topic.lessonImages : [];
+      const legacyImages = Array.isArray(topic.lessonImages) ? topic.lessonImages : [];
       return `
         <div class="space-y-5">
-          <div class="prose max-w-none text-slate-700 leading-relaxed text-sm sm:text-base bg-slate-50 p-5 sm:p-6 rounded-2xl border border-slate-100">
+          <div onclick="handleStudentLessonClick(event)" class="rich-lesson-view max-w-none text-slate-700 leading-relaxed text-sm sm:text-base bg-slate-50 p-5 sm:p-6 rounded-2xl border border-slate-100 overflow-x-auto">
             ${topic.lessonContent || '<p class="text-slate-400">ยังไม่มีข้อความเนื้อหาในเรื่องนี้</p>'}
           </div>
 
-          ${images.length > 0 ? `
+          ${legacyImages.length > 0 ? `
             <div class="bg-white p-5 rounded-2xl border border-slate-200/80 space-y-3">
               <h4 class="font-bold text-slate-800 text-sm flex items-center gap-2">
-                <i class="fa-regular fa-images text-indigo-600"></i> รูปภาพประกอบเนื้อหาบทเรียน (${images.length} ภาพ)
+                <i class="fa-regular fa-images text-indigo-600"></i> รูปภาพประกอบเพิ่มเติม (${legacyImages.length} ภาพ)
                 <span class="text-[11px] font-normal text-slate-400">(คลิกที่รูปภาพเพื่อขยายดูขนาดใหญ่)</span>
               </h4>
               <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                ${images.map((src, idx) => `
+                ${legacyImages.map((src, idx) => `
                   <div onclick="openLessonImagePreview('${src.replace(/'/g, "\\'")}', ${idx + 1})" class="cursor-pointer group relative rounded-2xl overflow-hidden border border-slate-200 bg-slate-100 shadow-sm hover:shadow-md transition-all">
                     <img src="${src}" onerror="this.src='https://placehold.co/600x400/e2e8f0/475569?text=ไม่สามารถโหลดรูปภาพได้'" alt="ภาพประกอบบทเรียนที่ ${idx + 1}" class="w-full h-52 object-cover group-hover:scale-[1.02] transition-transform duration-300" />
                     <div class="px-3 py-2 bg-white/95 border-t border-slate-100 flex items-center justify-between text-xs text-slate-600">
@@ -1939,14 +2071,15 @@
       `;
     }
 
-    function openLessonImagePreview(src, index) {
+    function openLessonImagePreview(src, label) {
+      const titleText = typeof label === 'number' ? `ภาพประกอบเนื้อหาบทเรียนที่ ${label}` : `ภาพประกอบเนื้อหาบทเรียน`;
       const html = `
         <div style="text-align: center; padding: 10px;">
           <img src="${src}" onerror="this.src='https://placehold.co/800x500/e2e8f0/475569?text=ไม่สามารถโหลดรูปภาพได้'" style="max-width: 100%; max-height: 75vh; border-radius: 12px; margin: 0 auto; box-shadow: 0 4px 20px rgba(0,0,0,0.12);" />
-          <p style="margin-top: 12px; font-size: 14px; font-weight: 600; color: #334155;">ภาพประกอบเนื้อหาบทเรียนที่ ${index}</p>
+          <p style="margin-top: 12px; font-size: 14px; font-weight: 600; color: #334155;">${titleText}</p>
         </div>
       `;
-      openPdfPreview(`ภาพประกอบบทเรียน_${index}.pdf`, `ภาพประกอบเนื้อหาบทเรียนที่ ${index}`, html);
+      openPdfPreview(`ภาพประกอบบทเรียน.pdf`, titleText, html);
     }
 
     function renderWorksheetHTML(course, topic) {
@@ -2335,24 +2468,29 @@
     function resizeImageWithCanvas(file, maxDim, quality, callback) {
       const reader = new FileReader();
       reader.onload = (ev) => {
-        const img = new Image();
-        img.onload = () => {
-          let w = img.width;
-          let h = img.height;
-          if (w > maxDim || h > maxDim) {
-            if (w > h) { h = Math.round(h * (maxDim / w)); w = maxDim; }
-            else { w = Math.round(w * (maxDim / h)); h = maxDim; }
-          }
-          const canvas = document.createElement('canvas');
-          canvas.width = w;
-          canvas.height = h;
-          const ctx = canvas.getContext('2d');
-          ctx.drawImage(img, 0, 0, w, h);
-          callback(canvas.toDataURL('image/jpeg', quality));
-        };
-        img.src = ev.target.result;
+        resizeDataUrlWithCanvas(ev.target.result, maxDim, quality, callback);
       };
       reader.readAsDataURL(file);
+    }
+
+    function resizeDataUrlWithCanvas(dataUrl, maxDim, quality, callback) {
+      const img = new Image();
+      img.onload = () => {
+        let w = img.width;
+        let h = img.height;
+        if (w > maxDim || h > maxDim) {
+          if (w > h) { h = Math.round(h * (maxDim / w)); w = maxDim; }
+          else { w = Math.round(w * (maxDim / h)); h = maxDim; }
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, w, h);
+        callback(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.onerror = () => callback(dataUrl);
+      img.src = dataUrl;
     }
 
     function removeActivityImage(idx) {
@@ -2497,6 +2635,7 @@
     // =========================================================================
     function switchAdminTab(tab) {
       state.selectedAdminTab = tab;
+      state.selectedEditorImageEl = null;
       renderCurrentView();
     }
 
@@ -2545,10 +2684,10 @@
               <i class="fa-brands fa-google-drive text-indigo-600 text-lg"></i> ตั้งค่าเชื่อมต่อ Google Sheets & Google Drive Cloud
             </h3>
             <p class="text-xs text-slate-600 mt-1 leading-relaxed">
-              เมื่อวาง Web App URL จาก Google Apps Script ของคุณครูแล้ว ข้อมูลผู้เรียน สถิติการเข้าเรียน คะแนนสอบ และรูปภาพรายงาน กพช. จะถูกบันทึกถาวรลงในบัญชี Google ของคุณครูโดยตรง ใช้งานร่วมกันข้ามอุปกรณ์ได้ทันที
+              เมื่อวาง Web App URL จาก Google Apps Script ของคุณครูแล้ว ข้อมูลผู้เรียน สถิติการเข้าเรียน คะแนนสอบ และรูปภาพในบทเรียน/รายงาน กพช. จะถูกบันทึกถาวรลงในบัญชี Google ของคุณครูโดยตรง ใช้งานร่วมกันข้ามอุปกรณ์ได้ทันที
             </p>
             <div class="mt-3 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
-              <strong><i class="fa-solid fa-triangle-exclamation text-amber-600 mr-1"></i>สำคัญ:</strong> โค้ด <code class="font-mono bg-white px-1.5 py-0.5 rounded">Code.gs</code> ด้านล่างได้รับการอัปเดตให้บังคับรูปแบบข้อความ (<code class="font-mono">@</code>) เพื่อป้องกันไม่ให้ Google Sheets แปลงภาคเรียน <code class="font-mono">2/2569</code> เป็นวันที่ กรุณาคัดลอกโค้ดใหม่ไปวางใน Apps Script แล้วกด <strong>Deploy → Manage deployments → Edit → New version → Deploy</strong>
+              <strong><i class="fa-solid fa-triangle-exclamation text-amber-600 mr-1"></i>หมายเหตุ:</strong> โค้ด <code class="font-mono bg-white px-1.5 py-0.5 rounded">Code.gs</code> ด้านล่างรองรับการอัปโหลดรูปภาพที่วางในเนื้อหาบทเรียนขึ้น Google Drive อัตโนมัติแล้ว หากต้องการอัปเดตให้คัดลอกโค้ดใหม่ไปวางใน Apps Script แล้วกด <strong>Deploy → Manage deployments → Edit → New version → Deploy</strong>
             </div>
           </div>
 
@@ -2575,7 +2714,7 @@
             <div class="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h4 class="font-bold text-slate-800 text-sm flex items-center gap-2">
-                  <i class="fa-solid fa-code text-amber-500"></i> โค้ด Google Apps Script (Code.gs) เวอร์ชันปรับปรุงล่าสุด
+                  <i class="fa-solid fa-code text-amber-500"></i> โค้ด Google Apps Script (Code.gs) เวอร์ชันล่าสุด
                 </h4>
                 <p class="text-xs text-slate-500">คัดลอกโค้ดด้านล่างไปวางแทนที่ของเดิมใน Extensions → Apps Script แล้ว Deploy เป็น New version</p>
               </div>
@@ -2888,7 +3027,7 @@
     function renderAdminStudentsHTML() {
       const filteredStudents = state.students.filter(s => {
         const matchSem = state.adminStudentFilterSem === 'ALL' || s.semester === state.adminStudentFilterSem;
-        const matchLvl = state.adminStudentFilterLevel === 'ALL' || s.level === state.adminStudentFilterLevel;
+        const matchLvl = state.adminStudentFilterLevel === 'ALL' || normalizeLevelValue(s.level) === state.adminStudentFilterLevel;
         return matchSem && matchLvl;
       });
 
@@ -2983,7 +3122,7 @@
                     ${filteredStudents.map(s => `
                       <tr class="hover:bg-slate-50">
                         <td class="py-2 px-3 font-semibold text-indigo-600">${s.semester}</td>
-                        <td class="py-2 px-3">ระดับ${s.level}</td>
+                        <td class="py-2 px-3">ระดับ${normalizeLevelValue(s.level)}</td>
                         <td class="py-2 px-3 font-mono">${s.id}</td>
                         <td class="py-2 px-3 font-semibold text-slate-800">${s.name}</td>
                         <td class="py-2 px-2 text-center">${s.gender}</td>
@@ -3063,7 +3202,7 @@
                 semester: rowSem,
                 level: rowLvl,
                 name: String(name).trim(),
-                gender: String(r['เพศ'] || r['gender'] || 'ชาย').trim(),
+                gender: normalizeGender(r['เพศ'] || r['gender'] || 'ชาย'),
                 subjects: String(r['รายวิชาที่ลงทะเบียน'] || r['รายวิชา'] || r['subjects'] || '-').trim(),
                 grade: String(r['ผลการเรียน'] || r['grade'] || '-').trim(),
                 moral: String(r['ผลการประเมินคุณธรรม'] || r['คุณธรรม'] || r['moral'] || 'ดี').trim(),
@@ -3072,6 +3211,7 @@
               importedCount++;
             }
           });
+          normalizeAllData();
           saveLocalState();
           pushAllDataToCloud();
           showToast(`นำเข้าข้อมูลผู้เรียนสำเร็จ ${importedCount} คน (ภาคเรียน ${sem} ระดับ${lvl})`, 'success');
@@ -3086,19 +3226,20 @@
 
     function addSingleStudent(e) {
       e.preventDefault();
-      const sem = document.getElementById('imp-stu-semester').value;
-      const lvl = document.getElementById('imp-stu-level').value;
+      const sem = normalizeSemesterValue(document.getElementById('imp-stu-semester').value);
+      const lvl = normalizeLevelValue(document.getElementById('imp-stu-level').value);
       state.students.push({
         id: document.getElementById('add-s-id').value.trim(),
         semester: sem,
         level: lvl,
         name: document.getElementById('add-s-name').value.trim(),
-        gender: document.getElementById('add-s-gender').value,
+        gender: normalizeGender(document.getElementById('add-s-gender').value),
         subjects: document.getElementById('add-s-subjects').value.trim() || '-',
         grade: document.getElementById('add-s-grade').value.trim() || '-',
         moral: document.getElementById('add-s-moral').value.trim() || 'ดี',
         kpCh: Number(document.getElementById('add-s-kpch').value || 0)
       });
+      normalizeAllData();
       saveLocalState();
       pushAllDataToCloud();
       showToast('เพิ่มข้อมูลผู้เรียนเรียบร้อยแล้ว', 'success');
@@ -3106,7 +3247,9 @@
       renderCurrentView();
     }
 
-    // --- Admin Tab 3: Courses (Grouped) & Topics (เนื้อหา + รูปภาพ + ใบงาน) ---
+    // =========================================================================
+    // ADMIN TAB 3: COURSES & RICH-TEXT + INLINE IMAGE LESSON EDITOR
+    // =========================================================================
     function renderAdminCoursesHTML() {
       const editingCourse = state.editingCourseId
         ? state.courses.find(c => c.id === state.editingCourseId)
@@ -3118,9 +3261,7 @@
         ? (targetCourse.topics || []).find(t => t.id === state.editingTopicId)
         : null;
 
-      const rawLessonText = editingTopic
-        ? (editingTopic.lessonContent || '').replace(/<br\s*\/?>/gi, '\n').replace(/<\/?[^>]+(>|$)/g, '').trim()
-        : '';
+      const initialEditorHTML = editingTopic ? (editingTopic.lessonContent || '') : '';
 
       return `
         <div class="space-y-8">
@@ -3157,12 +3298,12 @@
             </form>
           </div>
 
-          <!-- STEP 2: เพิ่มหรือแก้ไข "เรื่อง (เนื้อหา + รูปภาพ + ใบงาน)" ภายในรายวิชา -->
+          <!-- STEP 2: เพิ่มหรือแก้ไข "เรื่อง (เนื้อหา + รูปภาพในกล่องเดียว + ใบงาน)" ภายในรายวิชา -->
           <div id="admin-topic-form-section" class="space-y-3 border-t border-slate-200 pt-6">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <h3 class="font-bold text-slate-800 text-base flex items-center gap-2">
                 <span class="w-7 h-7 rounded-lg bg-emerald-100 text-emerald-700 flex items-center justify-center text-xs font-bold">2</span>
-                ${editingTopic ? `แก้ไขเรื่อง: ${editingTopic.title}` : 'เพิ่มเรื่อง (เนื้อหาความรู้ + รูปภาพ + ใบงาน) เข้าสู่รายวิชา'}
+                ${editingTopic ? `แก้ไขเรื่อง: ${editingTopic.title}` : 'เพิ่มเรื่อง (เนื้อหาความรู้พร้อมรูปภาพ + ใบงาน) เข้าสู่รายวิชา'}
               </h3>
               ${editingTopic ? `
                 <button type="button" onclick="cancelEditTopic()" class="px-3 py-1.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold">
@@ -3188,34 +3329,105 @@
                   </div>
                 </div>
 
-                <div>
-                  <label class="block text-xs font-bold text-slate-700 mb-1">เนื้อหาความรู้บทเรียน (ข้อความ) <span class="text-rose-500">*</span></label>
-                  <textarea id="t-content" rows="4" required placeholder="พิมพ์เนื้อหาความรู้ของเรื่องนี้..." class="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm">${rawLessonText}</textarea>
+                <!-- UNIFIED RICH-TEXT + INLINE IMAGE EDITOR -->
+                <div class="space-y-2">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <label class="block text-xs font-bold text-slate-800">
+                      เนื้อหาความรู้บทเรียน (คัดลอกข้อความและวางรูปภาพประกอบได้ในกล่องเดียว) <span class="text-rose-500">*</span>
+                    </label>
+                    <span class="text-[11px] text-indigo-600 font-medium bg-indigo-50 px-2.5 py-0.5 rounded-full">
+                      <i class="fa-solid fa-paste mr-1"></i>รองรับ Ctrl+V วางข้อความพร้อมรูปภาพจาก Word / เว็บไซต์ได้ทันที
+                    </span>
+                  </div>
+
+                  <div class="rounded-2xl border border-slate-300 bg-white overflow-hidden shadow-sm focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-100">
+                    <!-- Rich Editor Toolbar -->
+                    <div class="flex flex-wrap items-center gap-1 p-2 bg-slate-100/90 border-b border-slate-200">
+                      <button type="button" onmousedown="event.preventDefault(); execEditorCmd('bold')" title="ตัวหนา" class="w-8 h-8 rounded-lg hover:bg-white text-slate-700 font-bold text-xs flex items-center justify-center transition-colors">
+                        <i class="fa-solid fa-bold"></i>
+                      </button>
+                      <button type="button" onmousedown="event.preventDefault(); execEditorCmd('italic')" title="ตัวเอียง" class="w-8 h-8 rounded-lg hover:bg-white text-slate-700 text-xs flex items-center justify-center transition-colors">
+                        <i class="fa-solid fa-italic"></i>
+                      </button>
+                      <button type="button" onmousedown="event.preventDefault(); execEditorCmd('underline')" title="ขีดเส้นใต้" class="w-8 h-8 rounded-lg hover:bg-white text-slate-700 text-xs flex items-center justify-center transition-colors">
+                        <i class="fa-solid fa-underline"></i>
+                      </button>
+                      <span class="w-px h-5 bg-slate-300 mx-1"></span>
+                      <button type="button" onmousedown="event.preventDefault(); execEditorCmd('formatBlock', 'H4')" title="หัวข้อย่อย" class="px-2.5 h-8 rounded-lg hover:bg-white text-slate-700 font-bold text-xs flex items-center gap-1 transition-colors">
+                        <i class="fa-solid fa-heading"></i> หัวข้อ
+                      </button>
+                      <button type="button" onmousedown="event.preventDefault(); execEditorCmd('insertUnorderedList')" title="รายการแบบจุด" class="w-8 h-8 rounded-lg hover:bg-white text-slate-700 text-xs flex items-center justify-center transition-colors">
+                        <i class="fa-solid fa-list-ul"></i>
+                      </button>
+                      <button type="button" onmousedown="event.preventDefault(); execEditorCmd('insertOrderedList')" title="รายการตัวเลข" class="w-8 h-8 rounded-lg hover:bg-white text-slate-700 text-xs flex items-center justify-center transition-colors">
+                        <i class="fa-solid fa-list-ol"></i>
+                      </button>
+                      <span class="w-px h-5 bg-slate-300 mx-1"></span>
+                      <button type="button" onmousedown="event.preventDefault(); execEditorCmd('justifyLeft')" title="ชิดซ้าย" class="w-8 h-8 rounded-lg hover:bg-white text-slate-700 text-xs flex items-center justify-center transition-colors">
+                        <i class="fa-solid fa-align-left"></i>
+                      </button>
+                      <button type="button" onmousedown="event.preventDefault(); execEditorCmd('justifyCenter')" title="กึ่งกลาง" class="w-8 h-8 rounded-lg hover:bg-white text-slate-700 text-xs flex items-center justify-center transition-colors">
+                        <i class="fa-solid fa-align-center"></i>
+                      </button>
+                      <span class="w-px h-5 bg-slate-300 mx-1"></span>
+
+                      <!-- Insert Image Directly at Cursor -->
+                      <input type="file" id="t-inline-img-input" accept="image/*" multiple onchange="insertInlineImagesFromFiles(event)" class="hidden" />
+                      <label for="t-inline-img-input" class="cursor-pointer px-3 h-8 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm transition-colors">
+                        <i class="fa-regular fa-image"></i> แทรกรูปภาพในเนื้อหา
+                      </label>
+
+                      <button type="button" onclick="toggleInlineImgUrlBar()" class="px-2.5 h-8 rounded-lg bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-semibold flex items-center gap-1 transition-colors">
+                        <i class="fa-solid fa-link text-indigo-500"></i> วางลิงก์รูป
+                      </button>
+
+                      <button type="button" onmousedown="event.preventDefault(); execEditorCmd('removeFormat')" title="ล้างรูปแบบตัวอักษร" class="ml-auto px-2.5 h-8 rounded-lg hover:bg-rose-50 text-slate-500 hover:text-rose-600 text-xs flex items-center gap-1 transition-colors">
+                        <i class="fa-solid fa-eraser"></i> <span class="hidden sm:inline">ล้างรูปแบบ</span>
+                      </button>
+                    </div>
+
+                    <!-- Optional Inline Image URL Bar -->
+                    <div id="inline-img-url-bar" class="hidden p-2.5 bg-indigo-50/70 border-b border-indigo-100 flex flex-wrap items-center gap-2">
+                      <input type="url" id="inline-img-url-field" placeholder="วางลิงก์รูปภาพ (https://...) เพื่อแทรกตรงตำแหน่งเคอร์เซอร์" class="flex-1 min-w-[200px] px-3 py-1.5 rounded-lg border border-indigo-200 bg-white text-xs outline-none" />
+                      <button type="button" onclick="insertInlineImageFromUrl()" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">แทรกรูปภาพ</button>
+                      <button type="button" onclick="toggleInlineImgUrlBar()" class="px-2.5 py-1.5 rounded-lg bg-slate-200 text-slate-700 text-xs font-semibold">ปิด</button>
+                    </div>
+
+                    <!-- Image Resize / Align / Delete Mini-Bar (Appears when clicking an image inside editor) -->
+                    <div id="editor-img-tools" class="hidden px-3 py-2 bg-amber-50 border-b border-amber-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span class="font-bold text-amber-900 flex items-center gap-1.5">
+                        <i class="fa-solid fa-image text-amber-600"></i> ปรับแต่งรูปภาพที่เลือก:
+                      </span>
+                      <div class="flex flex-wrap items-center gap-1.5">
+                        <button type="button" onclick="resizeSelectedEditorImg('40%')" class="px-2.5 py-1 rounded-lg bg-white border border-amber-300 hover:bg-amber-100 text-slate-700 font-semibold">เล็ก (40%)</button>
+                        <button type="button" onclick="resizeSelectedEditorImg('70%')" class="px-2.5 py-1 rounded-lg bg-white border border-amber-300 hover:bg-amber-100 text-slate-700 font-semibold">กลาง (70%)</button>
+                        <button type="button" onclick="resizeSelectedEditorImg('100%')" class="px-2.5 py-1 rounded-lg bg-white border border-amber-300 hover:bg-amber-100 text-slate-700 font-semibold">เต็มกรอบ (100%)</button>
+                        <button type="button" onclick="alignSelectedEditorImg('center')" class="px-2.5 py-1 rounded-lg bg-white border border-amber-300 hover:bg-amber-100 text-slate-700 font-semibold">จัดกึ่งกลาง</button>
+                        <button type="button" onclick="deleteSelectedEditorImg()" class="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold"><i class="fa-solid fa-trash-can mr-1"></i>ลบรูปนี้</button>
+                      </div>
+                    </div>
+
+                    <!-- ContentEditable Rich Editor Area -->
+                    <div id="t-content-editor"
+                         contenteditable="true"
+                         onpaste="handleLessonEditorPaste(event)"
+                         onclick="handleEditorElementClick(event)"
+                         data-placeholder="พิมพ์เนื้อหาความรู้ หรือคัดลอก (Copy) ข้อความพร้อมรูปภาพประกอบหัวข้อมาวาง (Ctrl+V) ที่นี่ได้เลย..."
+                         class="rich-lesson-editor min-h-[240px] max-h-[540px] overflow-y-auto p-4 sm:p-5 text-sm sm:text-base text-slate-800 outline-none leading-relaxed">${initialEditorHTML}</div>
+                  </div>
+                  <p class="text-[11px] text-slate-500">
+                    <i class="fa-solid fa-lightbulb text-amber-500 mr-1"></i><strong>เคล็ดลับ:</strong> คุณครูสามารถคลิกที่รูปภาพใดก็ได้ในกล่องด้านบนเพื่อย่อ/ขยายขนาด จัดกึ่งกลาง หรือลบรูปภาพเฉพาะจุดได้ทันที
+                  </p>
                 </div>
 
-                <!-- Lesson Images Upload & URL Section -->
-                <div class="p-4 rounded-2xl bg-white border border-indigo-100 space-y-3">
-                  <div class="flex flex-wrap items-center justify-between gap-2">
-                    <label class="text-xs font-bold text-indigo-900 flex items-center gap-1.5">
-                      <i class="fa-regular fa-image text-indigo-600 text-sm"></i> แนบรูปภาพประกอบเนื้อหาความรู้ของเรื่องนี้ <span class="text-slate-400 font-normal">(สูงสุด 6 ภาพ)</span>
-                    </label>
-                    <div>
-                      <input type="file" id="c-images-input" accept="image/*" multiple onchange="handleCourseImages(event)" class="hidden" />
-                      <label for="c-images-input" class="cursor-pointer inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold border border-indigo-200 transition-colors">
-                        <i class="fa-solid fa-cloud-arrow-up"></i> เลือกรูปภาพจากเครื่อง
-                      </label>
+                ${state.courseTempImages && state.courseTempImages.length > 0 ? `
+                  <div class="p-3.5 rounded-2xl bg-white border border-slate-200 space-y-2">
+                    <p class="text-xs font-bold text-slate-700">รูปภาพแนบท้ายเดิมของเรื่องนี้ (${state.courseTempImages.length} ภาพ):</p>
+                    <div id="c-images-preview" class="grid grid-cols-3 sm:grid-cols-6 gap-2.5">
+                      ${renderCourseTempImagesHTML()}
                     </div>
                   </div>
-
-                  <div class="flex gap-2">
-                    <input type="url" id="c-img-url-input" placeholder="หรือวางลิงก์รูปภาพ (https://...) แล้วกดเพิ่มรูป" class="flex-1 px-3.5 py-2 rounded-xl border border-slate-200 text-xs outline-none focus:border-indigo-500" />
-                    <button type="button" onclick="addCourseImageUrl()" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold shrink-0">+ เพิ่มลิงก์รูป</button>
-                  </div>
-
-                  <div id="c-images-preview" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2.5">
-                    ${renderCourseTempImagesHTML()}
-                  </div>
-                </div>
+                ` : ''}
 
                 <input type="url" id="t-video" value="${editingTopic ? (editingTopic.videoUrl || '') : ''}" placeholder="ลิงก์วิดีโอ YouTube หรือสื่อการสอนของเรื่องนี้ (ถ้ามี)" class="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm" />
 
@@ -3264,27 +3476,30 @@
                     <div class="p-3.5 space-y-2">
                       ${topics.length === 0 ? `
                         <p class="text-xs text-slate-400 italic py-1 pl-2">ยังไม่มีเรื่องในรายวิชานี้ — กดปุ่ม "+ เพิ่มเรื่องในวิชานี้" เพื่อเพิ่มเนื้อหา</p>
-                      ` : topics.map((t, idx) => `
-                        <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-50/70 border border-slate-100 hover:border-indigo-200 transition-colors">
-                          <div class="flex items-center gap-2.5 min-w-0">
-                            <span class="w-6 h-6 rounded-lg bg-indigo-600 text-white text-xs font-bold flex items-center justify-center shrink-0">${idx + 1}</span>
-                            <div class="min-w-0">
-                              <p class="font-semibold text-slate-800 text-xs sm:text-sm truncate">${t.title}</p>
-                              <div class="flex flex-wrap gap-1.5 mt-1 text-[10px] font-semibold">
-                                ${(t.lessonImages && t.lessonImages.length) ? `<span class="px-2 py-0.5 rounded bg-sky-50 text-sky-700">รูปภาพ ${t.lessonImages.length}</span>` : ''}
-                                <span class="px-2 py-0.5 rounded bg-amber-50 text-amber-700">ใบงาน ${(t.worksheetQuestions && t.worksheetQuestions.length) || 0} ข้อ</span>
-                                <span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700">แบบทดสอบ ${(t.quiz && t.quiz.length) || 0} ข้อ</span>
+                      ` : topics.map((t, idx) => {
+                        const imgTotal = countImagesInTopic(t);
+                        return `
+                          <div class="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-slate-50/70 border border-slate-100 hover:border-indigo-200 transition-colors">
+                            <div class="flex items-center gap-2.5 min-w-0">
+                              <span class="w-6 h-6 rounded-lg bg-indigo-600 text-white text-xs font-bold flex items-center justify-center shrink-0">${idx + 1}</span>
+                              <div class="min-w-0">
+                                <p class="font-semibold text-slate-800 text-xs sm:text-sm truncate">${t.title}</p>
+                                <div class="flex flex-wrap gap-1.5 mt-1 text-[10px] font-semibold">
+                                  ${imgTotal > 0 ? `<span class="px-2 py-0.5 rounded bg-sky-50 text-sky-700">รูปภาพ ${imgTotal}</span>` : ''}
+                                  <span class="px-2 py-0.5 rounded bg-amber-50 text-amber-700">ใบงาน ${(t.worksheetQuestions && t.worksheetQuestions.length) || 0} ข้อ</span>
+                                  <span class="px-2 py-0.5 rounded bg-emerald-50 text-emerald-700">แบบทดสอบ ${(t.quiz && t.quiz.length) || 0} ข้อ</span>
+                                </div>
                               </div>
                             </div>
+                            <div class="flex items-center gap-1.5 shrink-0">
+                              <button onclick="startEditTopic('${c.id}', '${t.id}')" class="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-700 hover:bg-amber-100 text-xs font-semibold">
+                                <i class="fa-solid fa-pen mr-1"></i>แก้ไขเนื้อหา / รูปภาพ
+                              </button>
+                              <button onclick="deleteTopic('${c.id}', '${t.id}')" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 text-xs font-semibold">ลบเรื่อง</button>
+                            </div>
                           </div>
-                          <div class="flex items-center gap-1.5 shrink-0">
-                            <button onclick="startEditTopic('${c.id}', '${t.id}')" class="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-700 hover:bg-amber-100 text-xs font-semibold">
-                              <i class="fa-solid fa-pen mr-1"></i>แก้ไข / แนบรูป
-                            </button>
-                            <button onclick="deleteTopic('${c.id}', '${t.id}')" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 text-xs font-semibold">ลบเรื่อง</button>
-                          </div>
-                        </div>
-                      `).join('')}
+                        `;
+                      }).join('')}
                     </div>
                   </div>
                 `;
@@ -3295,10 +3510,240 @@
       `;
     }
 
-    function renderCourseTempImagesHTML() {
-      if (!state.courseTempImages || state.courseTempImages.length === 0) {
-        return '<p class="col-span-full text-[11px] text-slate-400 py-1">ยังไม่มีรูปภาพประกอบเนื้อหาในเรื่องนี้</p>';
+    // ---- Rich-Text Editor Helpers (Commands, Paste Text+Images, Resize/Delete) ----
+    function execEditorCmd(cmd, value = null) {
+      const editor = document.getElementById('t-content-editor');
+      if (!editor) return;
+      editor.focus();
+      document.execCommand(cmd, false, value);
+    }
+
+    function toggleInlineImgUrlBar() {
+      const bar = document.getElementById('inline-img-url-bar');
+      if (!bar) return;
+      bar.classList.toggle('hidden');
+      if (!bar.classList.contains('hidden')) {
+        const field = document.getElementById('inline-img-url-field');
+        if (field) field.focus();
       }
+    }
+
+    function insertHTMLAtCursorInEditor(html) {
+      const editor = document.getElementById('t-content-editor');
+      if (!editor) return;
+      editor.focus();
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0) {
+        const range = sel.getRangeAt(0);
+        if (editor.contains(range.commonAncestorContainer)) {
+          range.deleteContents();
+          const el = document.createElement('div');
+          el.innerHTML = html;
+          const frag = document.createDocumentFragment();
+          let node, lastNode;
+          while ((node = el.firstChild)) {
+            lastNode = frag.appendChild(node);
+          }
+          range.insertNode(frag);
+          if (lastNode) {
+            const newRange = range.cloneRange();
+            newRange.setStartAfter(lastNode);
+            newRange.collapse(true);
+            sel.removeAllRanges();
+            sel.addRange(newRange);
+          }
+          return;
+        }
+      }
+      editor.insertAdjacentHTML('beforeend', html);
+    }
+
+    function insertInlineImagesFromFiles(e) {
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
+      files.forEach(file => {
+        if (!file.type.startsWith('image/')) return;
+        resizeImageWithCanvas(file, 850, 0.80, (dataUrl) => {
+          insertHTMLAtCursorInEditor(`<p><img src="${dataUrl}" alt="ภาพประกอบบทเรียน" /></p>`);
+        });
+      });
+      showToast(`แทรกรูปภาพ ${files.length} ภาพลงในเนื้อหาเรียบร้อยแล้ว`, 'success');
+      e.target.value = '';
+    }
+
+    function insertInlineImageFromUrl() {
+      const field = document.getElementById('inline-img-url-field');
+      const url = field ? field.value.trim() : '';
+      if (!url) return;
+      insertHTMLAtCursorInEditor(`<p><img src="${url}" onerror="this.src='https://placehold.co/600x400/e2e8f0/475569?text=ไม่สามารถโหลดรูปภาพได้'" alt="ภาพประกอบบทเรียน" /></p>`);
+      field.value = '';
+      toggleInlineImgUrlBar();
+      showToast('แทรกรูปภาพจากลิงก์ลงในเนื้อหาเรียบร้อยแล้ว', 'success');
+    }
+
+    async function handleLessonEditorPaste(e) {
+      const clipboard = e.clipboardData || window.clipboardData;
+      if (!clipboard) return;
+
+      const htmlData = clipboard.getData('text/html');
+      const textData = clipboard.getData('text/plain');
+      const items = Array.from(clipboard.items || []);
+      const imageItems = items.filter(item => item.kind === 'file' && item.type.startsWith('image/'));
+
+      // Case 1: Direct image copy (e.g., Copy Image from browser or Screenshot) without HTML wrapper
+      if (imageItems.length > 0 && !htmlData) {
+        e.preventDefault();
+        imageItems.forEach(item => {
+          const file = item.getAsFile();
+          if (file) {
+            resizeImageWithCanvas(file, 850, 0.80, (dataUrl) => {
+              insertHTMLAtCursorInEditor(`<p><img src="${dataUrl}" alt="ภาพประกอบบทเรียน" /></p>`);
+            });
+          }
+        });
+        showToast('วางรูปภาพลงในเนื้อหาเรียบร้อยแล้ว', 'success');
+        return;
+      }
+
+      // Case 2: Rich HTML content (Text + Headings + Lists + Embedded Images copied together)
+      if (htmlData) {
+        e.preventDefault();
+        const cleanedHTML = await sanitizeAndCompressPastedHTML(htmlData);
+        insertHTMLAtCursorInEditor(cleanedHTML);
+        return;
+      }
+
+      // Case 3: Plain text fallback
+      if (textData) {
+        e.preventDefault();
+        const escaped = textData
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/\r?\n/g, '<br/>');
+        insertHTMLAtCursorInEditor(`<p>${escaped}</p>`);
+      }
+    }
+
+    async function sanitizeAndCompressPastedHTML(rawHtml) {
+      const container = document.createElement('div');
+      container.innerHTML = rawHtml;
+
+      // Remove noisy tags from Word / Google Docs / Webpages
+      container.querySelectorAll('script, style, meta, link, title, xml, o\\:p').forEach(el => el.remove());
+
+      // Remove HTML comments
+      const walker = document.createTreeWalker(container, NodeFilter.SHOW_COMMENT, null, false);
+      const comments = [];
+      let currentNode;
+      while ((currentNode = walker.nextNode())) comments.push(currentNode);
+      comments.forEach(c => c.parentNode && c.parentNode.removeChild(c));
+
+      const allowedTags = new Set([
+        'P', 'DIV', 'BR', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6',
+        'STRONG', 'B', 'EM', 'I', 'U', 'S', 'STRIKE', 'SUB', 'SUP',
+        'UL', 'OL', 'LI', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TH', 'TD',
+        'BLOCKQUOTE', 'SPAN', 'A', 'IMG'
+      ]);
+
+      let hasBlockedLocalFileImg = false;
+      const allEls = Array.from(container.querySelectorAll('*'));
+      for (const el of allEls) {
+        if (!allowedTags.has(el.tagName)) {
+          // Unwrap unknown formatting containers while preserving their children
+          const parent = el.parentNode;
+          if (parent) {
+            while (el.firstChild) parent.insertBefore(el.firstChild, el);
+            parent.removeChild(el);
+          }
+          continue;
+        }
+
+        // Preserve clean alignment if present, remove messy Word/Docs inline styles
+        const textAlign = el.style && el.style.textAlign ? el.style.textAlign : '';
+        const imgWidth = el.tagName === 'IMG' && el.style && el.style.width ? el.style.width : '';
+        Array.from(el.attributes).forEach(attr => {
+          const name = attr.name.toLowerCase();
+          if (el.tagName === 'IMG' && (name === 'src' || name === 'alt')) return;
+          if (el.tagName === 'A' && name === 'href') return;
+          el.removeAttribute(attr.name);
+        });
+        if (textAlign && ['center', 'right', 'justify'].includes(textAlign)) {
+          el.style.textAlign = textAlign;
+        }
+        if (imgWidth) {
+          el.style.width = imgWidth;
+        }
+      }
+
+      // Process & compress embedded images inside pasted HTML
+      const imgs = Array.from(container.querySelectorAll('img'));
+      for (const img of imgs) {
+        const src = img.getAttribute('src') || '';
+        if (src.startsWith('file:')) {
+          hasBlockedLocalFileImg = true;
+          img.remove();
+        } else if (src.startsWith('data:image/')) {
+          const compressed = await new Promise(resolve => {
+            resizeDataUrlWithCanvas(src, 850, 0.80, resolve);
+          });
+          img.setAttribute('src', compressed);
+        }
+      }
+
+      if (hasBlockedLocalFileImg) {
+        showToast('วางข้อความสำเร็จ! (หากมีรูปจากไฟล์ Word ที่ไม่แสดง สามารถคลิกขวาคัดลอกรูปนั้นแล้ววาง Ctrl+V เพิ่มตรงจุดที่ต้องการได้ทันที)', 'warning');
+      } else if (imgs.length > 0) {
+        showToast(`วางเนื้อหาพร้อมรูปภาพ ${imgs.length} ภาพเรียบร้อยแล้ว`, 'success');
+      }
+
+      return container.innerHTML;
+    }
+
+    function handleEditorElementClick(e) {
+      const editor = document.getElementById('t-content-editor');
+      const tools = document.getElementById('editor-img-tools');
+      if (!editor || !tools) return;
+
+      editor.querySelectorAll('img').forEach(im => im.classList.remove('selected-editor-img'));
+
+      if (e.target && e.target.tagName === 'IMG') {
+        state.selectedEditorImageEl = e.target;
+        e.target.classList.add('selected-editor-img');
+        tools.classList.remove('hidden');
+      } else {
+        state.selectedEditorImageEl = null;
+        tools.classList.add('hidden');
+      }
+    }
+
+    function resizeSelectedEditorImg(widthPercent) {
+      if (!state.selectedEditorImageEl) return;
+      state.selectedEditorImageEl.style.width = widthPercent;
+      state.selectedEditorImageEl.style.maxWidth = '100%';
+    }
+
+    function alignSelectedEditorImg(align) {
+      if (!state.selectedEditorImageEl) return;
+      if (align === 'center') {
+        state.selectedEditorImageEl.style.display = 'block';
+        state.selectedEditorImageEl.style.marginLeft = 'auto';
+        state.selectedEditorImageEl.style.marginRight = 'auto';
+      }
+    }
+
+    function deleteSelectedEditorImg() {
+      if (!state.selectedEditorImageEl) return;
+      state.selectedEditorImageEl.remove();
+      state.selectedEditorImageEl = null;
+      const tools = document.getElementById('editor-img-tools');
+      if (tools) tools.classList.add('hidden');
+      showToast('ลบรูปภาพที่เลือกออกจากเนื้อหาแล้ว', 'info');
+    }
+
+    // Legacy attached images helpers (for older topics)
+    function renderCourseTempImagesHTML() {
+      if (!state.courseTempImages || state.courseTempImages.length === 0) return '';
       return state.courseTempImages.map((src, idx) => `
         <div class="relative rounded-xl overflow-hidden border border-slate-200 aspect-square bg-slate-100">
           <img src="${src}" onerror="this.src='https://placehold.co/300x300/e2e8f0/475569?text=Image'" class="w-full h-full object-cover" />
@@ -3309,42 +3754,10 @@
       `).join('');
     }
 
-    function refreshCourseImagePreviewGrid() {
-      const box = document.getElementById('c-images-preview');
-      if (box) box.innerHTML = renderCourseTempImagesHTML();
-    }
-
-    function handleCourseImages(e) {
-      const files = Array.from(e.target.files);
-      if (state.courseTempImages.length + files.length > 6) {
-        showToast('แนบรูปภาพประกอบเนื้อหาได้สูงสุดไม่เกิน 6 ภาพ', 'warning');
-      }
-      const allowed = files.slice(0, 6 - state.courseTempImages.length);
-      allowed.forEach(file => {
-        resizeImageWithCanvas(file, 850, 0.75, (resizedDataUrl) => {
-          state.courseTempImages.push(resizedDataUrl);
-          refreshCourseImagePreviewGrid();
-        });
-      });
-      e.target.value = '';
-    }
-
-    function addCourseImageUrl() {
-      const input = document.getElementById('c-img-url-input');
-      const url = input ? input.value.trim() : '';
-      if (!url) return;
-      if (state.courseTempImages.length >= 6) {
-        showToast('แนบรูปภาพประกอบเนื้อหาได้สูงสุดไม่เกิน 6 ภาพ', 'warning');
-        return;
-      }
-      state.courseTempImages.push(url);
-      input.value = '';
-      refreshCourseImagePreviewGrid();
-    }
-
     function removeCourseTempImage(idx) {
       state.courseTempImages.splice(idx, 1);
-      refreshCourseImagePreviewGrid();
+      const box = document.getElementById('c-images-preview');
+      if (box) box.innerHTML = renderCourseTempImagesHTML();
     }
 
     function startEditCourse(id) {
@@ -3399,6 +3812,7 @@
       state.selectedAdminCourseIdForTopic = courseId;
       state.editingTopicId = null;
       state.courseTempImages = [];
+      state.selectedEditorImageEl = null;
       renderCurrentView();
       const sec = document.getElementById('admin-topic-form-section');
       if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -3411,6 +3825,7 @@
       state.selectedAdminCourseIdForTopic = courseId;
       state.editingTopicId = topicId;
       state.courseTempImages = Array.isArray(topic.lessonImages) ? [...topic.lessonImages] : [];
+      state.selectedEditorImageEl = null;
       renderCurrentView();
       const sec = document.getElementById('admin-topic-form-section');
       if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -3419,6 +3834,7 @@
     function cancelEditTopic() {
       state.editingTopicId = null;
       state.courseTempImages = [];
+      state.selectedEditorImageEl = null;
       renderCurrentView();
     }
 
@@ -3432,7 +3848,20 @@
       if (!Array.isArray(course.topics)) course.topics = [];
 
       const title = document.getElementById('t-title').value.trim();
-      const formattedContent = `<p>${document.getElementById('t-content').value.trim().replace(/\n/g, '<br/>')}</p>`;
+      const editor = document.getElementById('t-content-editor');
+      if (editor) {
+        editor.querySelectorAll('img').forEach(im => im.classList.remove('selected-editor-img'));
+      }
+      const editorHtml = editor ? editor.innerHTML.trim() : '';
+      const plainTextCheck = editor ? editor.textContent.trim() : '';
+      const hasImgCheck = editor ? editor.querySelector('img') !== null : false;
+
+      if (!plainTextCheck && !hasImgCheck) {
+        showToast('กรุณากรอกเนื้อหาความรู้หรือวางรูปภาพประกอบบทเรียนก่อนบันทึก', 'warning');
+        if (editor) editor.focus();
+        return;
+      }
+
       const videoUrl = document.getElementById('t-video').value.trim();
       const worksheetTitle = document.getElementById('t-ws-title').value.trim();
       const qs = document.getElementById('t-ws-qs').value.split('\n').map(s => s.trim()).filter(Boolean);
@@ -3443,7 +3872,7 @@
           course.topics[idx] = {
             ...course.topics[idx],
             title,
-            lessonContent: formattedContent,
+            lessonContent: editorHtml,
             lessonImages: [...state.courseTempImages],
             videoUrl,
             worksheetTitle,
@@ -3452,13 +3881,14 @@
         }
         state.editingTopicId = null;
         state.courseTempImages = [];
+        state.selectedEditorImageEl = null;
         showToast(`บันทึกการแก้ไข "${title}" เรียบร้อยแล้ว`, 'success');
       } else {
         course.topics.push({
           id: 't-' + Date.now(),
           title,
-          lessonContent: formattedContent,
-          lessonImages: [...state.courseTempImages],
+          lessonContent: editorHtml,
+          lessonImages: [],
           videoUrl,
           worksheetTitle,
           worksheetQuestions: qs,
@@ -3466,6 +3896,7 @@
         });
         state.selectedAdminCourseIdForTopic = courseId;
         state.courseTempImages = [];
+        state.selectedEditorImageEl = null;
         showToast(`เพิ่มเรื่อง "${title}" เข้าสู่รายวิชา ${course.name} เรียบร้อยแล้ว`, 'success');
       }
 
@@ -3480,6 +3911,7 @@
       if (state.editingTopicId === topicId) {
         state.editingTopicId = null;
         state.courseTempImages = [];
+        state.selectedEditorImageEl = null;
       }
       course.topics = course.topics.filter(t => t.id !== topicId);
       saveLocalState();
@@ -3494,6 +3926,7 @@
         state.selectedAdminCourseIdForTopic = '';
         state.editingTopicId = null;
         state.courseTempImages = [];
+        state.selectedEditorImageEl = null;
       }
       state.courses = state.courses.filter(c => c.id !== id);
       saveLocalState();
