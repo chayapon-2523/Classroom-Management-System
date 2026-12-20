@@ -34,6 +34,9 @@
   <!-- html2pdf.js for PDF Export -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
 
+  <!-- QRious for generating CORS-safe QR Codes inside printable Worksheet PDFs -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrious/4.0.2/qrious.min.js"></script>
+
   <style>
     body {
       font-family: 'Prompt', 'Sarabun', sans-serif;
@@ -539,6 +542,19 @@
 
       // Exam Results & Worksheet Logs
       examResults: [],
+      worksheetResults: [],
+      worksheetDrafts: {},
+      worksheetSubmitResult: null,
+
+      // Speech-to-Text & Media Recording State for Online Worksheets
+      activeSpeechRec: null,
+      activeSpeechTargetKey: null,
+      mediaRecorder: null,
+      recordingTargetKey: null,
+      recordingStream: null,
+      recordingChunks: [],
+      recordingTimerId: null,
+      recordingSeconds: 0,
 
       // Reading Promotion Activities (กิจกรรมส่งเสริมการอ่านเพื่อการเรียนรู้)
       readingActivities: [
@@ -934,6 +950,13 @@
         passed: r.passed === true || String(r.passed).toLowerCase() === 'true'
       }));
 
+      state.worksheetResults = (Array.isArray(state.worksheetResults) ? state.worksheetResults : []).map(w => ({
+        ...w,
+        semester: normalizeSemesterValue(w.semester),
+        level: normalizeLevelValue(w.level),
+        date: formatThaiDateDisplay(w.date)
+      }));
+
       state.readingResults = (Array.isArray(state.readingResults) ? state.readingResults : []).map(r => ({
         ...r,
         level: normalizeLevelValue(r.level),
@@ -959,6 +982,9 @@
     // =========================================================================
     const STORAGE_KEY = 'kru_chayapon_2569_state_v1';
 
+    // เก็บไฟล์เสียง/วิดีโอที่ยังไม่บันทึกขึ้น Drive ไว้ในหน่วยความจำชั่วคราว (ป้องกัน LocalStorage เต็ม)
+    const worksheetMediaStore = {};
+
     const GOOGLE_APPS_SCRIPT_CODE = [
       'const FOLDER_NAME = "KruChayapon2569_ActivityImages";',
       '',
@@ -975,6 +1001,7 @@
       '      announcements: readSheetObjects(ss, "Announcements"),',
       '      checkins: readSheetObjects(ss, "Checkins"),',
       '      examResults: readSheetObjects(ss, "ExamResults"),',
+      '      worksheetResults: readSheetObjects(ss, "WorksheetResults"),',
       '      readingResults: readSheetObjects(ss, "ReadingResults"),',
       '      activityReports: readSheetObjects(ss, "ActivityReports")',
       '    };',
@@ -998,6 +1025,7 @@
       '      writeSheetObjects(ss, "Announcements", ["id","title","date","tag","content"], payload.announcements || []);',
       '      writeSheetObjects(ss, "Checkins", ["id","name","level","semester","time"], payload.checkins || []);',
       '      writeSheetObjects(ss, "ExamResults", ["id","studentName","courseCode","courseName","level","semester","preScore","score","total","percent","passed","date","pdfUrl"], payload.examResults || []);',
+      '      writeSheetObjects(ss, "WorksheetResults", ["id","studentName","studentId","courseCode","courseName","topicTitle","worksheetTitle","level","semester","answersJson","mediaLinksJson","date","pdfUrl"], payload.worksheetResults || []);',
       '      writeSheetObjects(ss, "ReadingResults", ["id","studentName","level","readingTitle","score","total","percent","passed","date","pdfUrl"], payload.readingResults || []);',
       '    } else if (action === "checkin") {',
       '      appendSheetObject(ss, "Checkins", ["id","name","level","semester","time"], payload);',
@@ -1013,6 +1041,14 @@
       '      const pdfUrl = savePdfFileToDrive(payload.pdfBase64, payload.fileName || "PostTest.pdf", "KruChayapon2569_PostTest_PDFs", "1i7jUKFhfmI_9tY63c5a7YbyBoFbZW-aN");',
       '      const rec = Object.assign({}, payload.record || {}, { pdfUrl: pdfUrl });',
       '      appendSheetObject(ss, "ExamResults", ["id","studentName","courseCode","courseName","level","semester","preScore","score","total","percent","passed","date","pdfUrl"], rec);',
+      '      return ContentService.createTextOutput(JSON.stringify({ status: "success", pdfUrl: pdfUrl })).setMimeType(ContentService.MimeType.JSON);',
+      '    } else if (action === "uploadWorksheetMedia") {',
+      '      const mediaUrl = saveMediaFileToDrive(payload.dataUrl, payload.fileName || "worksheet_media", "KruChayapon2569_Worksheet_Media");',
+      '      return ContentService.createTextOutput(JSON.stringify({ status: "success", mediaUrl: mediaUrl })).setMimeType(ContentService.MimeType.JSON);',
+      '    } else if (action === "saveWorksheetPdf") {',
+      '      const pdfUrl = savePdfFileToDrive(payload.pdfBase64, payload.fileName || "Worksheet.pdf", "KruChayapon2569_Worksheet_PDFs");',
+      '      const rec = Object.assign({}, payload.record || {}, { pdfUrl: pdfUrl });',
+      '      appendSheetObject(ss, "WorksheetResults", ["id","studentName","studentId","courseCode","courseName","topicTitle","worksheetTitle","level","semester","answersJson","mediaLinksJson","date","pdfUrl"], rec);',
       '      return ContentService.createTextOutput(JSON.stringify({ status: "success", pdfUrl: pdfUrl })).setMimeType(ContentService.MimeType.JSON);',
       '    } else if (action === "saveReadingPdf") {',
       '      const pdfUrl = savePdfFileToDrive(payload.pdfBase64, payload.fileName || "ReadingTest.pdf", "KruChayapon2569_ReadingActivity_PDFs");',
@@ -1271,6 +1307,23 @@
       '  return file.getUrl();',
       '}',
       '',
+      'function saveMediaFileToDrive(dataUri, fileName, folderName) {',
+      '  if (!dataUri) return "";',
+      '  const folders = DriveApp.getFoldersByName(folderName);',
+      '  const folder = folders.hasNext() ? folders.next() : DriveApp.createFolder(folderName);',
+      '  const match = String(dataUri).match(/^data:([^;]+);base64,/i);',
+      '  const mimeType = match ? match[1] : "application/octet-stream";',
+      '  const parts = String(dataUri).split(",");',
+      '  const base64Str = (parts.length > 1 ? parts[1] : parts[0]).replace(/\\s+/g, "");',
+      '  if (!base64Str || base64Str.length < 50) return "";',
+      '  const safeName = String(fileName || "worksheet_media").replace(/[\\/\\\\:*?"<>|]/g, "_");',
+      '  const bytes = Utilities.base64Decode(base64Str);',
+      '  const blob = Utilities.newBlob(bytes, mimeType, safeName);',
+      '  const file = folder.createFile(blob);',
+      '  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);',
+      '  return file.getUrl();',
+      '}',
+      '',
       'function replaceInlineBase64WithDrive(html, prefix) {',
       '  if (!html || html.indexOf("data:image") === -1) return html;',
       '  let idx = 0;',
@@ -1391,6 +1444,8 @@
           activityTopics: state.activityTopics,
           activityReports: state.activityReports,
           examResults: state.examResults,
+          worksheetResults: state.worksheetResults,
+          worksheetDrafts: state.worksheetDrafts,
           readingActivities: state.readingActivities,
           readingResults: state.readingResults,
           checkins: state.checkins,
@@ -1572,6 +1627,7 @@
           if (Array.isArray(data.announcements) && data.announcements.length) state.announcements = data.announcements;
           if (Array.isArray(data.checkins) && data.checkins.length) state.checkins = data.checkins;
           if (Array.isArray(data.examResults)) state.examResults = data.examResults;
+          if (Array.isArray(data.worksheetResults)) state.worksheetResults = data.worksheetResults;
           if (Array.isArray(data.readingResults)) state.readingResults = data.readingResults;
           if (Array.isArray(data.activityReports)) state.activityReports = data.activityReports;
 
@@ -1614,6 +1670,7 @@
         announcements: state.announcements,
         checkins: state.checkins,
         examResults: state.examResults,
+        worksheetResults: state.worksheetResults,
         readingResults: state.readingResults
       });
       state.isSyncing = false;
@@ -2825,6 +2882,7 @@
     }
 
     function openCourse(courseId) {
+      stopAllWorksheetCapture();
       const course = state.courses.find(c => c.id === courseId);
       if (course) {
         course.views = (Number(course.views) || 0) + 1;
@@ -2846,6 +2904,7 @@
       state.topicStep = 1;
       state.topicPreResult = null;
       state.topicPostResult = null;
+      state.worksheetSubmitResult = null;
       state.selectedCourseSubTab = 'lesson';
       updateActiveNav();
       renderCurrentView();
@@ -2853,39 +2912,47 @@
     }
 
     function closeCourse() {
+      stopAllWorksheetCapture();
       state.selectedCourseId = null;
       state.selectedTopicId = null;
       state.topicStep = 1;
       state.topicPreResult = null;
       state.topicPostResult = null;
+      state.worksheetSubmitResult = null;
       renderCurrentView();
     }
 
     function openTopic(topicId) {
+      stopAllWorksheetCapture();
       state.selectedTopicId = topicId;
       state.topicStep = 1;
       state.topicPreResult = null;
       state.topicPostResult = null;
+      state.worksheetSubmitResult = null;
       state.selectedCourseSubTab = 'lesson';
       renderCurrentView();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
     function closeTopic() {
+      stopAllWorksheetCapture();
       state.selectedTopicId = null;
       state.topicStep = 1;
       state.topicPreResult = null;
       state.topicPostResult = null;
+      state.worksheetSubmitResult = null;
       renderCurrentView();
     }
 
     function goToTopicStep(stepNum) {
+      stopAllWorksheetCapture();
       state.topicStep = stepNum;
       renderCurrentView();
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
     function switchCourseSubTab(subTab) {
+      stopAllWorksheetCapture();
       state.selectedCourseSubTab = subTab;
       renderCurrentView();
     }
@@ -3121,38 +3188,13 @@
                         </div>
                       </div>
                       <a href="${activeTopic.videoUrl}" target="_blank" rel="noopener noreferrer" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold flex items-center gap-2">
-                        <span>เปิดดูวิดีโอ</span> <i class="fa-solid fa-arrow-up-right-from-square"></i>
-                      </a>
-                    </div>
-                  ` : ''}
-                ` : `
-                  <div class="space-y-4">
-                    <div class="p-4 rounded-2xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <h4 class="font-bold text-amber-950 text-base">${escapeHtmlAttr(activeTopic.worksheetTitle || 'ใบงานประจำเรื่อง')}</h4>
-                        <p class="text-xs text-amber-800 mt-0.5">สามารถพิมพ์ใบงานไปเขียนส่งครูประจำกลุ่มได้</p>
-                      </div>
-                      ${worksheetQs.length > 0 ? `
-                        <button type="button" onclick="openWorksheetPdfModal('${course.id}', '${activeTopic.id}')" class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm">
-                          <i class="fa-solid fa-print"></i> พิมพ์ใบงาน PDF
-                        </button>
-                      ` : ''}
-                    </div>
-                    ${worksheetQs.length === 0 ? `
-                      <p class="text-sm text-slate-400 text-center py-8">ไม่มีใบงานในเรื่องนี้</p>
-                    ` : `
-                      <div class="space-y-3">
-                        ${worksheetQs.map(q => `
-                          <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 text-sm font-medium text-slate-800">
-                            ${escapeHtmlAttr(q)}
-                          </div>
-                        `).join('')}
-                      </div>
-                    `}
+                      <span>เปิดดูวิดีโอ</span> <i class="fa-solid fa-arrow-up-right-from-square"></i>
+                    </a>
                   </div>
-                `}
+                ` : ''}
+              ` : renderInteractiveWorksheetHTML(course, activeTopic, worksheetQs)}
 
-                <div class="p-5 rounded-2xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row items-center justify-between gap-4">
+              <div class="p-5 rounded-2xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row items-center justify-between gap-4">
                   <div>
                     <h4 class="font-bold text-emerald-950 text-sm sm:text-base">ศึกษาเนื้อหาจบแล้วใช่หรือไม่?</h4>
                     <p class="text-xs text-emerald-800 mt-0.5">ไปขั้นตอนที่ 3 เพื่อทำแบบทดสอบหลังเรียน (เกณฑ์ผ่านร้อยละ 70)</p>
@@ -3390,18 +3432,864 @@
       openPdfPreview(`ใบงาน_${course.code}.pdf`, 'เอกสารใบงานประจำเรื่อง (PDF)', html);
     }
 
+    // =========================================================================
+    // 6.5 INTERACTIVE ONLINE WORKSHEET (TEXT, VOICE-TO-TEXT, AUDIO, VIDEO, PDF)
+    // =========================================================================
+    function getWorksheetDraftKey(courseId, topicId) {
+      return `${courseId}::${topicId}`;
+    }
+
+    function getWorksheetMediaKey(courseId, topicId, qIdx) {
+      return `${courseId}::${topicId}::${qIdx}`;
+    }
+
+    function getWorksheetDraft(courseId, topicId, qCount) {
+      const key = getWorksheetDraftKey(courseId, topicId);
+      if (!state.worksheetDrafts || typeof state.worksheetDrafts !== 'object') {
+        state.worksheetDrafts = {};
+      }
+      if (!state.worksheetDrafts[key]) {
+        state.worksheetDrafts[key] = {
+          studentId: '',
+          answers: []
+        };
+      }
+      const draft = state.worksheetDrafts[key];
+      if (!Array.isArray(draft.answers)) draft.answers = [];
+      for (let i = 0; i < qCount; i++) {
+        if (!draft.answers[i]) {
+          draft.answers[i] = { text: '', videoUrl: '' };
+        }
+      }
+      return draft;
+    }
+
+    function formatDurationMMSS(totalSec) {
+      const s = Math.max(0, Math.floor(Number(totalSec) || 0));
+      const mm = String(Math.floor(s / 60)).padStart(2, '0');
+      const ss = String(s % 60).padStart(2, '0');
+      return `${mm}:${ss}`;
+    }
+
+    function formatFileSizeShort(bytes) {
+      const b = Number(bytes) || 0;
+      if (b < 1024) return `${b} B`;
+      if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+      return `${(b / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    // สร้าง QR Code แบบ PNG Data URL ในเครื่อง (CORS-safe 100% สำหรับฝังลงไฟล์ PDF)
+    function generateQrDataUrl(url, size = 84) {
+      if (!url || typeof QRious === 'undefined') return '';
+      try {
+        const qr = new QRious({
+          value: String(url),
+          size: size,
+          level: 'M',
+          background: '#ffffff',
+          foreground: '#0f172a'
+        });
+        return qr.toDataURL('image/png');
+      } catch (err) {
+        console.warn('QR generation skipped:', err);
+        return '';
+      }
+    }
+
+    function stopAllWorksheetCapture() {
+      // หยุดการฟังเสียงแปลงเป็นข้อความ (Speech-to-Text)
+      if (state.activeSpeechRec) {
+        try { state.activeSpeechRec.stop(); } catch (e) {}
+        state.activeSpeechRec = null;
+        state.activeSpeechTargetKey = null;
+      }
+      // หยุดการอัดเสียงไมโครโฟน (MediaRecorder)
+      if (state.recordingTimerId) {
+        clearInterval(state.recordingTimerId);
+        state.recordingTimerId = null;
+      }
+      if (state.mediaRecorder && state.mediaRecorder.state !== 'inactive') {
+        try { state.mediaRecorder.stop(); } catch (e) {}
+      }
+      if (state.recordingStream) {
+        try { state.recordingStream.getTracks().forEach(t => t.stop()); } catch (e) {}
+        state.recordingStream = null;
+      }
+      state.recordingTargetKey = null;
+      state.recordingSeconds = 0;
+    }
+
+    function updateWorksheetDraftText(courseId, topicId, qIdx, value) {
+      const draft = getWorksheetDraft(courseId, topicId, qIdx + 1);
+      draft.answers[qIdx].text = value;
+      saveLocalState();
+    }
+
+    function updateWorksheetDraftVideoLink(courseId, topicId, qIdx, value) {
+      const draft = getWorksheetDraft(courseId, topicId, qIdx + 1);
+      draft.answers[qIdx].videoUrl = value.trim();
+      saveLocalState();
+    }
+
+    function updateWorksheetDraftStudentId(courseId, topicId, value) {
+      const draft = getWorksheetDraft(courseId, topicId, 0);
+      draft.studentId = value.trim();
+      saveLocalState();
+    }
+
+    // แปลงเสียงพูดภาษาไทยเป็นข้อความลงในช่องคำตอบ (Web Speech API)
+    function toggleSpeechToText(courseId, topicId, qIdx) {
+      const targetKey = getWorksheetMediaKey(courseId, topicId, qIdx);
+      const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRec) {
+        showToast('เบราว์เซอร์นี้ยังไม่รองรับการแปลงเสียงเป็นข้อความ แนะนำให้ใช้ Google Chrome หรือกดปุ่ม "อัดเสียงคำตอบ" แทนครับ', 'warning');
+        return;
+      }
+
+      if (state.activeSpeechRec && state.activeSpeechTargetKey === targetKey) {
+        stopAllWorksheetCapture();
+        renderCurrentView();
+        return;
+      }
+
+      stopAllWorksheetCapture();
+
+      const textarea = document.getElementById(`ws-answer-text-${qIdx}`);
+      const baseText = textarea ? textarea.value : '';
+      const prefix = baseText && !baseText.endsWith(' ') && !baseText.endsWith('\n') ? baseText + ' ' : baseText;
+      let finalTranscript = '';
+
+      try {
+        const recognition = new SpeechRec();
+        recognition.lang = 'th-TH';
+        recognition.continuous = true;
+        recognition.interimResults = true;
+
+        recognition.onstart = () => {
+          state.activeSpeechRec = recognition;
+          state.activeSpeechTargetKey = targetKey;
+          const btn = document.getElementById(`ws-speech-btn-${qIdx}`);
+          if (btn) {
+            btn.className = 'px-3 py-1.5 rounded-xl bg-rose-600 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm animate-pulse';
+            btn.innerHTML = '<i class="fa-solid fa-stop"></i> กำลังฟัง... กดเพื่อหยุด';
+          }
+          showToast('เริ่มรับฟังเสียงพูดภาษาไทยแล้ว กรุณาพูดคำตอบได้เลยครับ', 'info');
+        };
+
+        recognition.onresult = (event) => {
+          let interim = '';
+          for (let i = event.resultIndex; i < event.results.length; i++) {
+            const chunk = event.results[i][0].transcript;
+            if (event.results[i].isFinal) {
+              finalTranscript += chunk + ' ';
+            } else {
+              interim += chunk;
+            }
+          }
+          const combined = (prefix + finalTranscript + interim).trimStart();
+          const field = document.getElementById(`ws-answer-text-${qIdx}`);
+          if (field) field.value = combined;
+          updateWorksheetDraftText(courseId, topicId, qIdx, combined);
+        };
+
+        recognition.onerror = (event) => {
+          console.warn('Speech recognition error:', event.error);
+          if (event.error === 'not-allowed') {
+            showToast('กรุณาอนุญาตให้เบราว์เซอร์เข้าถึงไมโครโฟนก่อนใช้งานพูดแปลงเสียงเป็นข้อความครับ', 'error');
+          } else if (event.error !== 'no-speech' && event.error !== 'aborted') {
+            showToast('เกิดข้อผิดพลาดในการรับฟังเสียง กรุณาลองใหม่อีกครั้ง', 'warning');
+          }
+        };
+
+        recognition.onend = () => {
+          if (state.activeSpeechTargetKey === targetKey) {
+            state.activeSpeechRec = null;
+            state.activeSpeechTargetKey = null;
+            const btn = document.getElementById(`ws-speech-btn-${qIdx}`);
+            if (btn) {
+              btn.className = 'px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-xs font-semibold flex items-center gap-1.5 transition-colors';
+              btn.innerHTML = '<i class="fa-solid fa-microphone"></i> พูดแปลงเสียงเป็นข้อความ';
+            }
+          }
+        };
+
+        recognition.start();
+      } catch (err) {
+        showToast('ไม่สามารถเปิดระบบรับฟังเสียงได้ กรุณาลองใหม่อีกครั้ง', 'error');
+      }
+    }
+
+    // อัดเสียงคำตอบ (ข้อความเสียง) ด้วย MediaRecorder API
+    async function toggleAudioRecording(courseId, topicId, qIdx) {
+      const targetKey = getWorksheetMediaKey(courseId, topicId, qIdx);
+
+      // กดซ้ำที่ข้อเดิมเพื่อหยุดและบันทึกเสียง
+      if (state.mediaRecorder && state.recordingTargetKey === targetKey && state.mediaRecorder.state === 'recording') {
+        try { state.mediaRecorder.stop(); } catch (e) {}
+        return;
+      }
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') {
+        showToast('อุปกรณ์นี้ไม่รองรับการอัดเสียงผ่านเบราว์เซอร์โดยตรง กรุณาใช้ปุ่ม "แนบไฟล์เสียง" แทนครับ', 'warning');
+        return;
+      }
+
+      stopAllWorksheetCapture();
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        state.recordingStream = stream;
+
+        let mimeType = '';
+        const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
+        if (typeof MediaRecorder.isTypeSupported === 'function') {
+          mimeType = candidates.find(t => MediaRecorder.isTypeSupported(t)) || '';
+        }
+
+        const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+        state.mediaRecorder = recorder;
+        state.recordingTargetKey = targetKey;
+        state.recordingChunks = [];
+        state.recordingSeconds = 0;
+
+        recorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) state.recordingChunks.push(ev.data);
+        };
+
+        recorder.onstop = () => {
+          if (state.recordingTimerId) {
+            clearInterval(state.recordingTimerId);
+            state.recordingTimerId = null;
+          }
+          const finalMime = recorder.mimeType || mimeType || 'audio/webm';
+          const ext = finalMime.includes('mp4') ? 'm4a' : (finalMime.includes('ogg') ? 'ogg' : 'webm');
+          const blob = new Blob(state.recordingChunks, { type: finalMime });
+
+          if (state.recordingStream) {
+            state.recordingStream.getTracks().forEach(t => t.stop());
+            state.recordingStream = null;
+          }
+
+          state.mediaRecorder = null;
+          state.recordingTargetKey = null;
+          state.recordingChunks = [];
+
+          if (blob.size > 500) {
+            const reader = new FileReader();
+            reader.onload = () => {
+              if (!worksheetMediaStore[targetKey]) worksheetMediaStore[targetKey] = {};
+              worksheetMediaStore[targetKey].audioDataUrl = reader.result;
+              worksheetMediaStore[targetKey].audioName = `เสียงคำตอบ_ข้อ${qIdx + 1}.${ext}`;
+              worksheetMediaStore[targetKey].audioMime = finalMime;
+              worksheetMediaStore[targetKey].audioSize = blob.size;
+              worksheetMediaStore[targetKey].audioDriveUrl = '';
+              showToast(`บันทึกเสียงคำตอบข้อที่ ${qIdx + 1} เรียบร้อยแล้ว`, 'success');
+              renderCurrentView();
+            };
+            reader.readAsDataURL(blob);
+          } else {
+            renderCurrentView();
+          }
+        };
+
+        recorder.start();
+        showToast(`กำลังอัดเสียงคำตอบข้อที่ ${qIdx + 1}... (สูงสุด 3 นาที)`, 'info');
+        renderCurrentView();
+
+        state.recordingTimerId = setInterval(() => {
+          state.recordingSeconds++;
+          const timerEl = document.getElementById(`ws-rec-timer-${qIdx}`);
+          if (timerEl) timerEl.textContent = formatDurationMMSS(state.recordingSeconds);
+          if (state.recordingSeconds >= 180) {
+            showToast('อัดเสียงครบ 3 นาทีแล้ว ระบบหยุดอัดอัตโนมัติครับ', 'info');
+            try { recorder.stop(); } catch (e) {}
+          }
+        }, 1000);
+      } catch (err) {
+        stopAllWorksheetCapture();
+        showToast('ไม่สามารถเปิดไมโครโฟนได้ กรุณาอนุญาตสิทธิ์การใช้ไมโครโฟนหรือใช้ปุ่ม "แนบไฟล์เสียง" แทนครับ', 'error');
+      }
+    }
+
+    // แนบไฟล์เสียงหรือไฟล์วิดีโอจากอุปกรณ์
+    function handleWorksheetMediaFile(event, courseId, topicId, qIdx, type) {
+      const file = event.target.files && event.target.files[0];
+      event.target.value = '';
+      if (!file) return;
+
+      const maxBytes = type === 'audio' ? 10 * 1024 * 1024 : 15 * 1024 * 1024;
+      const limitLabel = type === 'audio' ? '10 MB' : '15 MB';
+      if (file.size > maxBytes) {
+        showToast(
+          type === 'video'
+            ? `ไฟล์วิดีโอมีขนาดเกิน ${limitLabel} กรุณาอัปโหลดวิดีโอขึ้น YouTube หรือ Google Drive แล้วนำลิงก์มาวางในช่องด้านข้างแทนครับ`
+            : `ไฟล์เสียงมีขนาดเกิน ${limitLabel} กรุณาเลือกไฟล์ที่สั้นลงหรือขนาดเล็กลงครับ`,
+          'warning'
+        );
+        return;
+      }
+
+      const targetKey = getWorksheetMediaKey(courseId, topicId, qIdx);
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (!worksheetMediaStore[targetKey]) worksheetMediaStore[targetKey] = {};
+        if (type === 'audio') {
+          worksheetMediaStore[targetKey].audioDataUrl = reader.result;
+          worksheetMediaStore[targetKey].audioName = file.name;
+          worksheetMediaStore[targetKey].audioMime = file.type || 'audio/mpeg';
+          worksheetMediaStore[targetKey].audioSize = file.size;
+          worksheetMediaStore[targetKey].audioDriveUrl = '';
+          showToast(`แนบไฟล์เสียงข้อที่ ${qIdx + 1} เรียบร้อยแล้ว`, 'success');
+        } else {
+          worksheetMediaStore[targetKey].videoDataUrl = reader.result;
+          worksheetMediaStore[targetKey].videoName = file.name;
+          worksheetMediaStore[targetKey].videoMime = file.type || 'video/mp4';
+          worksheetMediaStore[targetKey].videoSize = file.size;
+          worksheetMediaStore[targetKey].videoDriveUrl = '';
+          showToast(`แนบไฟล์วิดีโอข้อที่ ${qIdx + 1} เรียบร้อยแล้ว`, 'success');
+        }
+        renderCurrentView();
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function removeWorksheetMedia(courseId, topicId, qIdx, type) {
+      const targetKey = getWorksheetMediaKey(courseId, topicId, qIdx);
+      const store = worksheetMediaStore[targetKey];
+      if (!store) return;
+      if (type === 'audio') {
+        delete store.audioDataUrl;
+        delete store.audioName;
+        delete store.audioMime;
+        delete store.audioSize;
+        delete store.audioDriveUrl;
+      } else {
+        delete store.videoDataUrl;
+        delete store.videoName;
+        delete store.videoMime;
+        delete store.videoSize;
+        delete store.videoDriveUrl;
+      }
+      renderCurrentView();
+    }
+
+    function renderInteractiveWorksheetHTML(course, activeTopic, worksheetQs) {
+      const draft = getWorksheetDraft(course.id, activeTopic.id, worksheetQs.length);
+      const matchedStudent = state.currentStudentName
+        ? matchStudentRecordsForUser(state.students, state.currentStudentName)[0]
+        : null;
+      const defaultStuId = draft.studentId || (matchedStudent ? matchedStudent.id : '');
+
+      const resultObj = (state.worksheetSubmitResult &&
+        state.worksheetSubmitResult.courseId === course.id &&
+        state.worksheetSubmitResult.topicId === activeTopic.id)
+        ? state.worksheetSubmitResult
+        : null;
+
+      return `
+        <div class="space-y-5">
+          <!-- Worksheet Header Banner -->
+          <div class="p-4 sm:p-5 rounded-2xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-3">
+            <div class="space-y-0.5">
+              <h4 class="font-bold text-amber-950 text-base sm:text-lg flex items-center gap-2">
+                <i class="fa-solid fa-file-signature text-amber-600"></i>
+                ${escapeHtmlAttr(activeTopic.worksheetTitle || 'ใบงานประจำเรื่อง')}
+              </h4>
+              <p class="text-xs text-amber-800">พิมพ์หรือวางคำตอบ พูดแปลงเสียงเป็นข้อความ หรือส่งข้อความเสียง/วิดีโอได้โดยตรง ระบบจะบันทึกเป็นไฟล์ PDF ลง Google Drive อัตโนมัติ</p>
+            </div>
+            ${worksheetQs.length > 0 ? `
+              <button type="button" onclick="openWorksheetPdfModal('${course.id}', '${activeTopic.id}')" class="px-3.5 py-2 rounded-xl bg-white hover:bg-amber-100 border border-amber-300 text-amber-800 text-xs font-semibold flex items-center gap-1.5 shadow-sm shrink-0">
+                <i class="fa-solid fa-print"></i> พิมพ์ใบงานเปล่า
+              </button>
+            ` : ''}
+          </div>
+
+          ${worksheetQs.length === 0 ? `
+            <p class="text-sm text-slate-400 text-center py-8">ไม่มีใบงานในเรื่องนี้</p>
+          ` : `
+            <form onsubmit="submitWorksheetOnline(event, '${course.id}', '${activeTopic.id}')" class="space-y-4">
+              <!-- Student Info Bar -->
+              <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 mb-1">ชื่อ-นามสกุล ผู้ส่งใบงาน <span class="text-rose-500">*</span></label>
+                  <input type="text" id="ws-student-name" required value="${escapeHtmlAttr(state.currentStudentName || '')}" placeholder="เช่น นายสมชาย ใจดี" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm outline-none focus:border-amber-500" />
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-slate-700 mb-1">รหัสนักศึกษา (ถ้ามี)</label>
+                  <input type="text" id="ws-student-id" value="${escapeHtmlAttr(defaultStuId)}" oninput="updateWorksheetDraftStudentId('${course.id}', '${activeTopic.id}', this.value)" placeholder="เช่น 691001" class="w-full px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm outline-none focus:border-amber-500" />
+                </div>
+              </div>
+
+              <!-- Question Cards with Interactive Answer Controls -->
+              ${worksheetQs.map((q, qIdx) => {
+                const ans = draft.answers[qIdx] || { text: '', videoUrl: '' };
+                const mKey = getWorksheetMediaKey(course.id, activeTopic.id, qIdx);
+                const media = worksheetMediaStore[mKey] || {};
+                const isRecordingThis = state.recordingTargetKey === mKey;
+                const isListeningThis = state.activeSpeechTargetKey === mKey;
+
+                return `
+                  <div class="p-4 sm:p-5 rounded-2xl bg-white border border-slate-200 shadow-sm space-y-3.5">
+                    <div class="flex items-start gap-2.5">
+                      <span class="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-800 text-xs font-bold shrink-0">ข้อ ${qIdx + 1}</span>
+                      <p class="font-bold text-slate-800 text-sm sm:text-base leading-relaxed">${escapeHtmlAttr(q)}</p>
+                    </div>
+
+                    <!-- Text Answer Box (Type or Copy-Paste) + Speech-to-Text -->
+                    <div class="space-y-2">
+                      <div class="flex flex-wrap items-center justify-between gap-2">
+                        <label for="ws-answer-text-${qIdx}" class="text-xs font-semibold text-slate-600">
+                          <i class="fa-regular fa-keyboard mr-1 text-indigo-500"></i>คำตอบแบบข้อความ (พิมพ์หรือวางข้อความที่คัดลอกมาได้เลย)
+                        </label>
+                        <button type="button"
+                                id="ws-speech-btn-${qIdx}"
+                                onclick="toggleSpeechToText('${course.id}', '${activeTopic.id}', ${qIdx})"
+                                class="${isListeningThis
+                                  ? 'px-3 py-1.5 rounded-xl bg-rose-600 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm animate-pulse'
+                                  : 'px-3 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 text-xs font-semibold flex items-center gap-1.5 transition-colors'}">
+                          <i class="fa-solid ${isListeningThis ? 'fa-stop' : 'fa-microphone'}"></i>
+                          ${isListeningThis ? 'กำลังฟัง... กดเพื่อหยุด' : 'พูดแปลงเสียงเป็นข้อความ'}
+                        </button>
+                      </div>
+                      <textarea id="ws-answer-text-${qIdx}"
+                                rows="4"
+                                oninput="updateWorksheetDraftText('${course.id}', '${activeTopic.id}', ${qIdx}, this.value)"
+                                placeholder="พิมพ์คำตอบของท่าน หรือกด Ctrl+V วางข้อความที่นี่..."
+                                class="w-full px-4 py-3 rounded-xl border border-slate-300 bg-slate-50/50 focus:bg-white focus:border-amber-500 focus:ring-2 focus:ring-amber-100 outline-none text-sm leading-relaxed transition-all">${escapeHtmlAttr(ans.text || '')}</textarea>
+                    </div>
+
+                    <!-- Optional Voice Message & Video Submission Controls -->
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                      <!-- Audio / Voice Message Box -->
+                      <div class="p-3.5 rounded-xl bg-sky-50/70 border border-sky-200/80 space-y-2.5">
+                        <p class="text-xs font-bold text-sky-900 flex items-center gap-1.5">
+                          <i class="fa-solid fa-wave-square text-sky-600"></i> ส่งคำตอบเป็นข้อความเสียง (ถ้ามี)
+                        </p>
+                        <div class="flex flex-wrap items-center gap-2">
+                          <button type="button"
+                                  onclick="toggleAudioRecording('${course.id}', '${activeTopic.id}', ${qIdx})"
+                                  class="${isRecordingThis
+                                    ? 'px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm'
+                                    : 'px-3 py-1.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm'}">
+                            <i class="fa-solid ${isRecordingThis ? 'fa-stop' : 'fa-circle-dot'}"></i>
+                            ${isRecordingThis
+                              ? `หยุดอัดเสียง (<span id="ws-rec-timer-${qIdx}">${formatDurationMMSS(state.recordingSeconds)}</span>)`
+                              : 'อัดเสียงคำตอบ'}
+                          </button>
+
+                          <input type="file" id="ws-audio-file-${qIdx}" accept="audio/*" onchange="handleWorksheetMediaFile(event, '${course.id}', '${activeTopic.id}', ${qIdx}, 'audio')" class="hidden" />
+                          <label for="ws-audio-file-${qIdx}" class="cursor-pointer px-3 py-1.5 rounded-xl bg-white hover:bg-sky-100 border border-sky-300 text-sky-800 text-xs font-semibold flex items-center gap-1.5">
+                            <i class="fa-solid fa-paperclip"></i> แนบไฟล์เสียง
+                          </label>
+                        </div>
+                        ${media.audioDataUrl ? `
+                          <div class="p-2.5 rounded-xl bg-white border border-sky-200 space-y-1.5">
+                            <div class="flex items-center justify-between gap-2 text-[11px]">
+                              <span class="font-semibold text-slate-700 truncate"><i class="fa-solid fa-file-audio text-sky-600 mr-1"></i>${escapeHtmlAttr(media.audioName || 'ไฟล์เสียง')} (${formatFileSizeShort(media.audioSize)})</span>
+                              <button type="button" onclick="removeWorksheetMedia('${course.id}', '${activeTopic.id}', ${qIdx}, 'audio')" class="text-rose-600 hover:text-rose-700 font-bold shrink-0">ลบ</button>
+                            </div>
+                            <audio controls src="${media.audioDataUrl}" class="w-full h-9"></audio>
+                          </div>
+                        ` : `<p class="text-[11px] text-sky-700/80">อัดเสียงได้สูงสุด 3 นาที หรือแนบไฟล์เสียงขนาดไม่เกิน 10 MB</p>`}
+                      </div>
+
+                      <!-- Video File or Link Box -->
+                      <div class="p-3.5 rounded-xl bg-violet-50/70 border border-violet-200/80 space-y-2.5">
+                        <p class="text-xs font-bold text-violet-900 flex items-center gap-1.5">
+                          <i class="fa-solid fa-video text-violet-600"></i> ส่งคำตอบเป็นวิดีโอหรือลิงก์วิดีโอ (ถ้ามี)
+                        </p>
+                        <div class="flex flex-wrap items-center gap-2">
+                          <input type="file" id="ws-video-file-${qIdx}" accept="video/*" onchange="handleWorksheetMediaFile(event, '${course.id}', '${activeTopic.id}', ${qIdx}, 'video')" class="hidden" />
+                          <label for="ws-video-file-${qIdx}" class="cursor-pointer px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold flex items-center gap-1.5 shadow-sm shrink-0">
+                            <i class="fa-solid fa-upload"></i> แนบไฟล์วิดีโอ (≤15 MB)
+                          </label>
+                          <input type="url"
+                                 value="${escapeHtmlAttr(ans.videoUrl || '')}"
+                                 oninput="updateWorksheetDraftVideoLink('${course.id}', '${activeTopic.id}', ${qIdx}, this.value)"
+                                 placeholder="หรือวางลิงก์ YouTube / Drive..."
+                                 class="flex-1 min-w-[160px] px-3 py-1.5 rounded-xl border border-violet-200 bg-white text-xs outline-none focus:border-violet-500" />
+                        </div>
+                        ${media.videoDataUrl ? `
+                          <div class="p-2.5 rounded-xl bg-white border border-violet-200 space-y-1.5">
+                            <div class="flex items-center justify-between gap-2 text-[11px]">
+                              <span class="font-semibold text-slate-700 truncate"><i class="fa-solid fa-file-video text-violet-600 mr-1"></i>${escapeHtmlAttr(media.videoName || 'ไฟล์วิดีโอ')} (${formatFileSizeShort(media.videoSize)})</span>
+                              <button type="button" onclick="removeWorksheetMedia('${course.id}', '${activeTopic.id}', ${qIdx}, 'video')" class="text-rose-600 hover:text-rose-700 font-bold shrink-0">ลบ</button>
+                            </div>
+                            <video controls src="${media.videoDataUrl}" class="w-full max-h-40 rounded-lg bg-slate-900"></video>
+                          </div>
+                        ` : `<p class="text-[11px] text-violet-700/80">หากวิดีโอยาว แนะนำอัปโหลดขึ้น YouTube/Drive แล้ววางลิงก์ครับ</p>`}
+                      </div>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+
+              ${resultObj ? renderWorksheetResultBannerHTML(course, activeTopic, resultObj) : ''}
+
+              <div class="flex flex-wrap items-center justify-between gap-3 pt-2">
+                <p class="text-[11px] text-slate-500"><i class="fa-solid fa-circle-info text-amber-500 mr-1"></i>ข้อความที่พิมพ์จะบันทึกแบบร่างในเครื่องให้อัตโนมัติ และแนบ QR Code สำหรับเปิดฟังเสียง/ดูวิดีโอลงในไฟล์ PDF</p>
+                <button type="submit" class="w-full sm:w-auto px-6 py-3 rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 hover:opacity-95 text-white font-bold text-sm shadow-md flex items-center justify-center gap-2">
+                  <i class="fa-solid fa-file-pdf text-base"></i>
+                  <span>ส่งใบงานและบันทึก PDF ลง Google Drive</span>
+                </button>
+              </div>
+            </form>
+          `}
+        </div>
+      `;
+    }
+
+    function buildWorksheetSubmissionPdfHTML(course, topic, subObj) {
+      const itemsHTML = (subObj.answers || []).map((item, idx) => {
+        const textHtml = item.text && item.text.trim()
+          ? `<p style="margin: 6px 0 0; font-size: 13.5px; line-height: 1.7; color: #1e293b;">${escapeHtmlAttr(item.text).replace(/\n/g, '<br/>')}</p>`
+          : `<p style="margin: 6px 0 0; font-size: 12.5px; color: #94a3b8; font-style: italic;">(ไม่ได้พิมพ์คำตอบข้อความ — ดูคำตอบจากสื่อแนบด้านล่างหากมี)</p>`;
+
+        const mediaBadges = [];
+        if (item.audioUrl) {
+          const qr = generateQrDataUrl(item.audioUrl, 76);
+          mediaBadges.push(`
+            <td style="padding: 8px; border: 1px solid #bae6fd; background: #f0f9ff; border-radius: 6px; vertical-align: middle; width: 50%;">
+              <table style="width: 100%; border-collapse: collapse;">
+                <tr>
+                  ${qr ? `<td style="width: 66px; border: none; padding: 0 8px 0 0; vertical-align: middle;"><img src="${qr}" style="width: 60px; height: 60px; display: block; border: 1px solid #cbd5e1; border-radius: 4px; background: #fff;" /></td>` : ''}
+                  <td style="border: none; padding: 0; font-size: 11px; line-height: 1.45; vertical-align: middle; word-break: break-all;">
+                    <strong style="color: #0369a1;">ไฟล์เสียงคำตอบ (สแกนหรือคลิก):</strong><br/>
+                    <a href="${escapeHtmlAttr(item.audioUrl)}" style="color: #0284c7; text-decoration: underline;">${escapeHtmlAttr(item.audioUrl)}</a>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          `);
+        }
+        const finalVideoUrl = item.videoDriveUrl || item.videoUrl || '';
+        if (finalVideoUrl) {
+          const qr = generateQrDataUrl(finalVideoUrl, 76);
+          mediaBadges.push(`
+            <td style="padding: 8px; border: 1px solid #ddd6fe; background: #f5f3ff; border-radius: 6px; vertical-align: middle; width: 50%;">
+              <table style="width: 100%; border-collapse: collapse;">
+                <tr>
+                  ${qr ? `<td style="width: 66px; border: none; padding: 0 8px 0 0; vertical-align: middle;"><img src="${qr}" style="width: 60px; height: 60px; display: block; border: 1px solid #cbd5e1; border-radius: 4px; background: #fff;" /></td>` : ''}
+                  <td style="border: none; padding: 0; font-size: 11px; line-height: 1.45; vertical-align: middle; word-break: break-all;">
+                    <strong style="color: #6d28d9;">วิดีโอคำตอบ (สแกนหรือคลิก):</strong><br/>
+                    <a href="${escapeHtmlAttr(finalVideoUrl)}" style="color: #7c3aed; text-decoration: underline;">${escapeHtmlAttr(finalVideoUrl)}</a>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          `);
+        }
+
+        const mediaRow = mediaBadges.length > 0
+          ? `<table style="width: 100%; border-collapse: separate; border-spacing: 6px 0; margin-top: 10px;"><tr>${mediaBadges.join('')}</tr></table>`
+          : '';
+
+        return `
+          <div class="pdf-keep-together" style="border: 1.5px solid #cbd5e1; border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; background: #ffffff; page-break-inside: avoid; break-inside: avoid;">
+            <p style="margin: 0; font-size: 13.5px; font-weight: 800; color: #92400e;">${escapeHtmlAttr(item.question)}</p>
+            <div style="margin-top: 6px; padding: 8px 10px; border-radius: 6px; background: #f8fafc; border-left: 3px solid #f59e0b;">
+              <strong style="font-size: 11.5px; color: #64748b;">คำตอบผู้เรียน:</strong>
+              ${textHtml}
+            </div>
+            ${mediaRow}
+          </div>
+        `;
+      }).join('');
+
+      return `
+        <div style="width: 100%; box-sizing: border-box; border: 3px solid #d97706; padding: 22px; border-radius: 12px; background: #ffffff; color: #0f172a; font-family: 'Sarabun', 'Prompt', sans-serif;">
+          <div style="text-align: center; border-bottom: 2px solid #f59e0b; padding-bottom: 12px; margin-bottom: 16px;">
+            <h1 style="font-size: 20px; font-weight: 800; color: #92400e; margin: 0;">${escapeHtmlAttr(topic.worksheetTitle || 'ใบงานประจำเรื่อง')}</h1>
+            <p style="font-size: 13.5px; color: #334155; margin: 6px 0 0;">
+              รายวิชา: ${escapeHtmlAttr(course.code)} ${escapeHtmlAttr(course.name)} &nbsp;|&nbsp; ระดับ${course.level} &nbsp;|&nbsp; ภาคเรียนที่ ${course.semester}
+            </p>
+            <p style="font-size: 12.5px; color: #475569; margin: 3px 0 0;">
+              ${escapeHtmlAttr(topic.title)} • ศูนย์ส่งเสริมการเรียนรู้ระดับอำเภอเชียงคำ
+            </p>
+          </div>
+
+          <div style="background: #fffbeb; border: 1.5px solid #f59e0b; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; font-size: 13px;">
+            <p style="margin: 0;">
+              <strong>ชื่อ-นามสกุลผู้ส่ง:</strong> ${escapeHtmlAttr(subObj.studentName)} &nbsp;&nbsp;|&nbsp;&nbsp;
+              <strong>รหัสนักศึกษา:</strong> ${escapeHtmlAttr(subObj.studentId || '-')} &nbsp;&nbsp;|&nbsp;&nbsp;
+              <strong>วันที่ส่ง:</strong> ${escapeHtmlAttr(subObj.dateFull)}
+            </p>
+          </div>
+
+          ${itemsHTML}
+
+          <table class="pdf-keep-together" style="width: 100%; border-collapse: collapse; margin-top: 30px; font-size: 13px; text-align: center; page-break-inside: avoid; break-inside: avoid;">
+            <tr>
+              <td style="width: 50%; padding: 6px; vertical-align: top; border: none;">
+                <p style="margin: 0;">ลงชื่อ .......................................................</p>
+                <p style="margin: 4px 0 0;">(${escapeHtmlAttr(subObj.studentName)})</p>
+                <p style="margin: 2px 0 0; color: #64748b;">ผู้เรียน / ผู้ส่งใบงาน</p>
+              </td>
+              <td style="width: 50%; padding: 6px; vertical-align: top; border: none;">
+                <p style="margin: 0;">ลงชื่อ .......................................................</p>
+                <p style="margin: 4px 0 0;">(.......................................................)</p>
+                <p style="margin: 2px 0 0; color: #64748b;">ครูผู้สอน / ผู้ตรวจใบงาน</p>
+              </td>
+            </tr>
+          </table>
+        </div>
+      `;
+    }
+
+    function renderWorksheetResultBannerHTML(course, topic, resObj) {
+      let statusHTML = '';
+      if (resObj.pdfStatus === 'saved' && resObj.pdfUrl) {
+        statusHTML = `<p class="text-xs text-emerald-700 font-semibold"><i class="fa-brands fa-google-drive mr-1"></i>บันทึกไฟล์ PDF ใบงานลง Google Drive เรียบร้อยแล้ว!</p>`;
+      } else if (resObj.pdfStatus === 'error') {
+        statusHTML = `<p class="text-xs text-rose-700 font-semibold"><i class="fa-solid fa-triangle-exclamation mr-1"></i>บันทึกคำตอบไว้ในระบบแล้ว แต่ยังอัปโหลด PDF ขึ้น Google Drive ไม่สำเร็จ สามารถกดลองบันทึกซ้ำหรือดาวน์โหลด PDF เก็บไว้ได้ครับ</p>`;
+      } else {
+        statusHTML = `<p class="text-xs text-emerald-700 font-semibold"><i class="fa-solid fa-spinner fa-spin mr-1"></i>กำลังอัปโหลดสื่อและบันทึกไฟล์ PDF ลง Google Drive อัตโนมัติ...</p>`;
+      }
+
+      return `
+        <div class="p-5 sm:p-6 rounded-2xl bg-emerald-50 border-2 border-emerald-400 text-center space-y-3 fade-in">
+          <div class="w-12 h-12 mx-auto rounded-full bg-emerald-500 text-white flex items-center justify-center text-xl shadow-md">
+            <i class="fa-solid fa-circle-check"></i>
+          </div>
+          <h4 class="text-lg font-bold text-emerald-900">ส่งใบงานประจำเรื่องเรียบร้อยแล้ว!</h4>
+          <p class="text-xs sm:text-sm text-emerald-800">ผู้ส่ง: <strong>${escapeHtmlAttr(resObj.studentName)}</strong> • ตอบแล้ว ${resObj.answeredCount}/${resObj.answers.length} ข้อ</p>
+          ${statusHTML}
+          <div class="pt-1 flex flex-wrap justify-center gap-2.5">
+            <button type="button" onclick="openSubmittedWorksheetPdfModal('${course.id}', '${topic.id}')" class="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs sm:text-sm shadow-md flex items-center gap-2">
+              <i class="fa-solid fa-file-pdf"></i> เปิดดู / ดาวน์โหลด / พิมพ์ PDF
+            </button>
+            ${resObj.pdfUrl ? `
+              <a href="${resObj.pdfUrl}" target="_blank" rel="noopener noreferrer" class="px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-xs sm:text-sm shadow-md flex items-center gap-2">
+                <i class="fa-brands fa-google-drive"></i> เปิดไฟล์บน Google Drive
+              </a>
+            ` : ''}
+            ${resObj.pdfStatus === 'error' ? `
+              <button type="button" onclick="retrySaveWorksheetPdf('${course.id}', '${topic.id}')" class="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs sm:text-sm shadow-md flex items-center gap-2">
+                <i class="fa-solid fa-rotate-right"></i> ลองบันทึก PDF ลง Drive อีกครั้ง
+              </button>
+            ` : ''}
+          </div>
+        </div>
+      `;
+    }
+
+    function openSubmittedWorksheetPdfModal(courseId, topicId) {
+      const course = state.courses.find(c => c.id === courseId);
+      const topic = course && (course.topics || []).find(t => t.id === topicId);
+      if (!course || !topic || !state.worksheetSubmitResult) return;
+      const html = buildWorksheetSubmissionPdfHTML(course, topic, state.worksheetSubmitResult);
+      openPdfPreview(`ใบงาน_${course.code}_${state.worksheetSubmitResult.studentName}.pdf`, 'เอกสารใบงานผู้เรียน (PDF)', html);
+    }
+
+    async function uploadWorksheetPdfToDrive(course, topic, subObj, rec) {
+      subObj.pdfStatus = 'saving';
+      renderCurrentView();
+
+      const pdfHtml = buildWorksheetSubmissionPdfHTML(course, topic, subObj);
+      const pdfBase64 = await generatePdfBase64FromHtml(pdfHtml, 'กำลังจัดทำไฟล์ PDF ใบงานพร้อม QR Code และบันทึกลง Google Drive...');
+
+      if (!pdfBase64) {
+        subObj.pdfStatus = 'error';
+        saveLocalState();
+        showToast('ยังไม่สามารถสร้างไฟล์ PDF อัตโนมัติได้ กรุณากดลองใหม่อีกครั้งหรือดาวน์โหลด PDF เองครับ', 'warning');
+        renderCurrentView();
+        return;
+      }
+
+      const fileName = `ใบงาน_${course.code}_${subObj.studentName}_${Date.now()}.pdf`;
+      const cloudRes = await cloudPost('saveWorksheetPdf', {
+        pdfBase64,
+        fileName,
+        record: rec
+      });
+
+      if (cloudRes && cloudRes.status === 'success' && cloudRes.pdfUrl) {
+        rec.pdfUrl = cloudRes.pdfUrl;
+        subObj.pdfUrl = cloudRes.pdfUrl;
+        subObj.pdfStatus = 'saved';
+        saveLocalState();
+        showToast('บันทึกไฟล์ PDF ใบงานลง Google Drive เรียบร้อยแล้ว!', 'success');
+      } else {
+        subObj.pdfStatus = 'error';
+        saveLocalState();
+        showToast('อัปโหลดไฟล์ PDF ลง Google Drive ไม่สำเร็จ กรุณากดลองบันทึกซ้ำครับ', 'warning');
+      }
+      renderCurrentView();
+    }
+
+    async function retrySaveWorksheetPdf(courseId, topicId) {
+      const course = state.courses.find(c => c.id === courseId);
+      const topic = course && (course.topics || []).find(t => t.id === topicId);
+      const subObj = state.worksheetSubmitResult;
+      if (!course || !topic || !subObj) return;
+      const rec = state.worksheetResults.find(r => r.id === subObj.recordId);
+      if (!rec) return;
+      await uploadWorksheetPdfToDrive(course, topic, subObj, rec);
+    }
+
+    async function submitWorksheetOnline(e, courseId, topicId) {
+      e.preventDefault();
+      stopAllWorksheetCapture();
+
+      const course = state.courses.find(c => c.id === courseId);
+      const topic = course && (course.topics || []).find(t => t.id === topicId);
+      if (!course || !topic) return;
+
+      const nameEl = document.getElementById('ws-student-name');
+      const idEl = document.getElementById('ws-student-id');
+      const studentName = (nameEl ? nameEl.value.trim() : state.currentStudentName || '').trim();
+      const studentId = (idEl ? idEl.value.trim() : '') || '-';
+      if (!studentName) {
+        showToast('กรุณาระบุชื่อ-นามสกุลผู้ส่งใบงานครับ', 'warning');
+        if (nameEl) nameEl.focus();
+        return;
+      }
+      if (!state.currentStudentName) {
+        state.currentStudentName = studentName;
+        updateActiveNav();
+      }
+
+      const qs = Array.isArray(topic.worksheetQuestions) ? topic.worksheetQuestions : [];
+      const draft = getWorksheetDraft(course.id, topic.id, qs.length);
+
+      // ตรวจสอบว่ามีคำตอบอย่างน้อย 1 ข้อ (ข้อความ หรือ เสียง หรือ วิดีโอ)
+      let answeredCount = 0;
+      qs.forEach((q, qIdx) => {
+        const ans = draft.answers[qIdx] || {};
+        const media = worksheetMediaStore[getWorksheetMediaKey(course.id, topic.id, qIdx)] || {};
+        const hasAny = Boolean((ans.text || '').trim() || (ans.videoUrl || '').trim() || media.audioDataUrl || media.audioDriveUrl || media.videoDataUrl || media.videoDriveUrl);
+        if (hasAny) answeredCount++;
+      });
+
+      if (answeredCount === 0) {
+        showToast('กรุณาตอบคำถามอย่างน้อย 1 ข้อ (พิมพ์ข้อความ อัด/แนบเสียง หรือแนบวิดีโอ) ก่อนส่งใบงานครับ', 'warning');
+        return;
+      }
+
+      // 1) อัปโหลดไฟล์เสียงและวิดีโอที่แนบไว้ขึ้น Google Drive ก่อน เพื่อนำลิงก์และ QR Code ไปฝังใน PDF
+      const finalAnswers = [];
+      const mediaLinksSummary = [];
+      let mediaUploadFailed = false;
+
+      showPdfProgressOverlay('กำลังอัปโหลดไฟล์เสียง/วิดีโอคำตอบไปยัง Google Drive...');
+      for (let qIdx = 0; qIdx < qs.length; qIdx++) {
+        const ans = draft.answers[qIdx] || {};
+        const mKey = getWorksheetMediaKey(course.id, topic.id, qIdx);
+        const media = worksheetMediaStore[mKey] || {};
+        let audioUrl = media.audioDriveUrl || '';
+        let videoDriveUrl = media.videoDriveUrl || '';
+
+        if (media.audioDataUrl && !audioUrl && state.scriptUrl) {
+          showPdfProgressOverlay(`กำลังอัปโหลดไฟล์เสียงคำตอบข้อที่ ${qIdx + 1}...`);
+          const upAudio = await cloudPost('uploadWorksheetMedia', {
+            dataUrl: media.audioDataUrl,
+            fileName: `WS_${course.code}_Q${qIdx + 1}_${studentName}_${media.audioName || 'audio.webm'}`,
+            folderName: 'KruChayapon2569_Worksheet_Media'
+          });
+          if (upAudio && upAudio.status === 'success' && upAudio.mediaUrl) {
+            audioUrl = upAudio.mediaUrl;
+            media.audioDriveUrl = audioUrl;
+          } else {
+            mediaUploadFailed = true;
+          }
+        }
+
+        if (media.videoDataUrl && !videoDriveUrl && state.scriptUrl) {
+          showPdfProgressOverlay(`กำลังอัปโหลดไฟล์วิดีโอคำตอบข้อที่ ${qIdx + 1}...`);
+          const upVideo = await cloudPost('uploadWorksheetMedia', {
+            dataUrl: media.videoDataUrl,
+            fileName: `WS_${course.code}_Q${qIdx + 1}_${studentName}_${media.videoName || 'video.mp4'}`,
+            folderName: 'KruChayapon2569_Worksheet_Media'
+          });
+          if (upVideo && upVideo.status === 'success' && upVideo.mediaUrl) {
+            videoDriveUrl = upVideo.mediaUrl;
+            media.videoDriveUrl = videoDriveUrl;
+          } else {
+            mediaUploadFailed = true;
+          }
+        }
+
+        const safeText = String(ans.text || '').trim();
+        const safeVideoLink = String(ans.videoUrl || '').trim();
+        finalAnswers.push({
+          question: qs[qIdx],
+          text: safeText,
+          audioUrl,
+          videoUrl: safeVideoLink,
+          videoDriveUrl
+        });
+
+        if (audioUrl || videoDriveUrl || safeVideoLink) {
+          mediaLinksSummary.push({
+            q: qIdx + 1,
+            audioUrl,
+            videoUrl: videoDriveUrl || safeVideoLink
+          });
+        }
+      }
+      hidePdfProgressOverlay();
+
+      if (mediaUploadFailed) {
+        showToast('มีไฟล์เสียง/วิดีโอบางรายการที่อัปโหลดขึ้น Drive ไม่สำเร็จ กรุณาตรวจสอบว่าอัปเดตโค้ด Code.gs ล่าสุดแล้วครับ', 'warning');
+      }
+
+      const dateShort = new Date().toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' });
+      const dateFull = new Date().toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' });
+      const recordId = Date.now();
+
+      const subObj = {
+        recordId,
+        courseId: course.id,
+        topicId: topic.id,
+        studentName,
+        studentId,
+        dateFull,
+        answeredCount,
+        answers: finalAnswers,
+        pdfUrl: '',
+        pdfStatus: 'saving'
+      };
+      state.worksheetSubmitResult = subObj;
+
+      // จำกัดขนาด JSON ก่อนส่งเข้าคอลัมน์ Google Sheets (ตัวไฟล์ PDF ใน Drive เก็บข้อความเต็ม 100%)
+      const sheetAnswersJson = JSON.stringify(finalAnswers.map(a => ({
+        question: a.question,
+        text: a.text.slice(0, 2000),
+        audioUrl: a.audioUrl,
+        videoUrl: a.videoDriveUrl || a.videoUrl
+      }))).slice(0, 42000);
+
+      const rec = {
+        id: recordId,
+        studentName,
+        studentId,
+        courseCode: course.code,
+        courseName: course.name,
+        topicTitle: topic.title,
+        worksheetTitle: topic.worksheetTitle || 'ใบงานประจำเรื่อง',
+        level: course.level,
+        semester: course.semester,
+        answersJson: sheetAnswersJson,
+        mediaLinksJson: JSON.stringify(mediaLinksSummary),
+        date: dateShort,
+        pdfUrl: ''
+      };
+      state.worksheetResults.unshift(rec);
+      saveLocalState();
+
+      await uploadWorksheetPdfToDrive(course, topic, subObj, rec);
+    }
+
+    // กู้คืนส่วนหัวฟังก์ชัน uploadPostTestResultToDrive ที่ขาดหายไป (แก้ Syntax Error)
     async function uploadPostTestResultToDrive(course, topic, resObj, rec) {
       resObj.pdfStatus = 'saving';
       renderCurrentView();
 
       const pdfHtml = buildPostTestPdfDocumentHTML(course, topic, resObj);
-      const pdfBase64 = await generatePdfBase64FromHtml(pdfHtml, 'กำลังสร้างไฟล์ PDF ผลสอบหลังเรียนและบันทึกลง Google Drive...');
+      const pdfBase64 = await generatePdfBase64FromHtml(pdfHtml, 'กำลังสร้างไฟล์ PDF ผลการสอบหลังเรียนและบันทึกลง Google Drive...');
 
       if (!pdfBase64) {
         resObj.pdfStatus = 'error';
-        if (state.scriptUrl) {
-          await cloudPost('submitExam', rec);
-        }
         saveLocalState();
         showToast('บันทึกคะแนนแล้ว แต่ไม่สามารถสร้างไฟล์ PDF อัตโนมัติได้ กรุณากดลองใหม่อีกครั้งหรือดาวน์โหลด PDF เอง', 'warning');
         renderCurrentView();
@@ -4503,6 +5391,7 @@
         courses: state.courses,
         readingActivities: state.readingActivities,
         examResults: state.examResults,
+        worksheetResults: state.worksheetResults,
         readingResults: state.readingResults,
         activityReports: state.activityReports
       };
@@ -4532,6 +5421,7 @@
           if (Array.isArray(parsed.announcements)) state.announcements = parsed.announcements;
           if (Array.isArray(parsed.activityTopics)) state.activityTopics = parsed.activityTopics;
           if (Array.isArray(parsed.semesters)) state.semesters = parsed.semesters;
+          if (Array.isArray(parsed.worksheetResults)) state.worksheetResults = parsed.worksheetResults;
           if (parsed.activeSemester) state.activeSemester = parsed.activeSemester;
           if (parsed.preNnetUrl) state.preNnetUrl = parsed.preNnetUrl;
           if (parsed.satisfactionSurveyUrl) state.satisfactionSurveyUrl = parsed.satisfactionSurveyUrl;
@@ -6185,6 +7075,69 @@
         <div class="space-y-8">
           <div>
             <h3 class="font-bold text-slate-800 text-base mb-3 flex items-center gap-2">
+              <i class="fa-solid fa-file-signature text-amber-600"></i> ประวัติการส่งใบงานประจำเรื่องออนไลน์ (${(state.worksheetResults || []).length})
+            </h3>
+            ${(state.worksheetResults || []).length === 0 ? '<p class="text-sm text-slate-400">ยังไม่มีประวัติการส่งใบงานออนไลน์</p>' : `
+              <div class="overflow-x-auto">
+                <table class="w-full text-left text-xs sm:text-sm border-collapse min-w-[780px]">
+                  <thead>
+                    <tr class="bg-amber-50 text-amber-900 border-b border-amber-200">
+                      <th class="py-2.5 px-3">ชื่อ-นามสกุล</th>
+                      <th class="py-2.5 px-3">รายวิชา / ใบงาน</th>
+                      <th class="py-2.5 px-3">ระดับชั้น</th>
+                      <th class="py-2.5 px-3 text-center">สื่อเสียง/วิดีโอ</th>
+                      <th class="py-2.5 px-3 text-center">ไฟล์ PDF (Drive) / พิมพ์</th>
+                      <th class="py-2.5 px-3 text-right">วันที่ส่ง</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-100">
+                    ${state.worksheetResults.map((w, idx) => {
+                      let mediaList = [];
+                      try { mediaList = JSON.parse(w.mediaLinksJson || '[]'); } catch (e) {}
+                      return `
+                        <tr>
+                          <td class="py-2.5 px-3 font-semibold text-slate-800">
+                            ${escapeHtmlAttr(w.studentName)}
+                            ${w.studentId && w.studentId !== '-' ? `<div class="text-[11px] font-normal text-slate-400">รหัส ${escapeHtmlAttr(w.studentId)}</div>` : ''}
+                          </td>
+                          <td class="py-2.5 px-3">
+                            <span class="font-bold text-indigo-700">${escapeHtmlAttr(w.courseCode)}</span> ${escapeHtmlAttr(w.worksheetTitle || w.topicTitle)}
+                          </td>
+                          <td class="py-2.5 px-3">ระดับ${escapeHtmlAttr(w.level)}</td>
+                          <td class="py-2.5 px-3 text-center">
+                            ${mediaList.length === 0
+                              ? '<span class="text-xs text-slate-400">-</span>'
+                              : `<div class="flex flex-wrap justify-center gap-1">
+                                  ${mediaList.map(m => `
+                                    ${m.audioUrl ? `<a href="${escapeHtmlAttr(m.audioUrl)}" target="_blank" rel="noopener noreferrer" class="px-2 py-0.5 rounded-md bg-sky-100 text-sky-700 hover:bg-sky-200 text-[11px] font-semibold"><i class="fa-solid fa-headphones mr-0.5"></i>เสียงข้อ ${m.q}</a>` : ''}
+                                    ${m.videoUrl ? `<a href="${escapeHtmlAttr(m.videoUrl)}" target="_blank" rel="noopener noreferrer" class="px-2 py-0.5 rounded-md bg-violet-100 text-violet-700 hover:bg-violet-200 text-[11px] font-semibold"><i class="fa-solid fa-video mr-0.5"></i>วิดีโอข้อ ${m.q}</a>` : ''}
+                                  `).join('')}
+                                </div>`
+                            }
+                          </td>
+                          <td class="py-2.5 px-3 text-center">
+                            <div class="flex flex-wrap items-center justify-center gap-1.5">
+                              ${w.pdfUrl
+                                ? `<a href="${w.pdfUrl}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 text-xs font-bold"><i class="fa-solid fa-file-pdf"></i> เปิดไฟล์ Drive</a>`
+                                : '<span class="text-xs text-slate-400">ไม่มีไฟล์</span>'
+                              }
+                              <button type="button" onclick="openAdminWorksheetPdf(${idx})" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 hover:bg-amber-100 text-xs font-bold">
+                                <i class="fa-solid fa-print"></i> พิมพ์ใบงาน
+                              </button>
+                            </div>
+                          </td>
+                          <td class="py-2.5 px-3 text-right text-slate-400">${escapeHtmlAttr(w.date)}</td>
+                        </tr>
+                      `;
+                    }).join('')}
+                  </tbody>
+                </table>
+              </div>
+            `}
+          </div>
+
+          <div class="border-t border-slate-200 pt-6">
+            <h3 class="font-bold text-slate-800 text-base mb-3 flex items-center gap-2">
               <i class="fa-solid fa-clipboard-check text-emerald-600"></i> ประวัติผลการทำแบบทดสอบหลังเรียนในห้องเรียน (${state.examResults.length})
             </h3>
             ${state.examResults.length === 0 ? '<p class="text-sm text-slate-400">ยังไม่มีประวัติการทำแบบทดสอบ</p>' : `
@@ -6261,45 +7214,6 @@
                               <i class="fa-solid fa-print"></i> ใบสรุปผล
                             </button>
                           </div>
-                        </td>
-                        <td class="py-2.5 px-3 text-right text-slate-400">${r.date}</td>
-                      </tr>
-                    `).join('')}
-                  </tbody>
-                </table>
-              </div>
-            `}
-          </div>
-
-          <div class="border-t border-slate-200 pt-6">
-            <h3 class="font-bold text-slate-800 text-base mb-3 flex items-center gap-2">
-              <i class="fa-solid fa-book-open-reader text-teal-600"></i> ประวัติผลการทำแบบทดสอบกิจกรรมส่งเสริมการอ่าน (${(state.readingResults || []).length})
-            </h3>
-            ${(state.readingResults || []).length === 0 ? '<p class="text-sm text-slate-400">ยังไม่มีประวัติการทำแบบทดสอบกิจกรรมส่งเสริมการอ่าน</p>' : `
-              <div class="overflow-x-auto">
-                <table class="w-full text-left text-xs sm:text-sm border-collapse min-w-[680px]">
-                  <thead>
-                    <tr class="bg-slate-50 text-slate-600 border-b">
-                      <th class="py-2.5 px-3">ชื่อ-นามสกุล</th>
-                      <th class="py-2.5 px-3">ระดับชั้น</th>
-                      <th class="py-2.5 px-3">เรื่องส่งเสริมการอ่าน</th>
-                      <th class="py-2.5 px-3 text-center">คะแนน</th>
-                      <th class="py-2.5 px-3 text-center">ไฟล์ PDF (Drive)</th>
-                      <th class="py-2.5 px-3 text-right">วันที่</th>
-                    </tr>
-                  </thead>
-                  <tbody class="divide-y divide-slate-100">
-                    ${state.readingResults.map(r => `
-                      <tr>
-                        <td class="py-2.5 px-3 font-semibold">${escapeHtmlAttr(r.studentName)}</td>
-                        <td class="py-2.5 px-3">ระดับ${r.level}</td>
-                        <td class="py-2.5 px-3">${escapeHtmlAttr(r.readingTitle)}</td>
-                        <td class="py-2.5 px-3 text-center font-bold text-teal-700">${r.score}/${r.total} (${r.percent}%)</td>
-                        <td class="py-2.5 px-3 text-center">
-                          ${r.pdfUrl
-                            ? `<a href="${r.pdfUrl}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 text-xs font-bold"><i class="fa-solid fa-file-pdf"></i> เปิด/ปริ้น PDF</a>`
-                            : '<span class="text-xs text-slate-400">-</span>'
-                          }
                         </td>
                         <td class="py-2.5 px-3 text-right text-slate-400">${r.date}</td>
                       </tr>
@@ -6413,6 +7327,30 @@
         ? `ใบสรุปผลสอบ_${rec.courseCode}_${rec.studentName}.pdf`
         : `ใบสรุปผลส่งเสริมการอ่าน_${rec.studentName}.pdf`;
       openPdfPreview(fname, docTitle, html);
+    }
+
+    // สร้างใบงาน PDF ย้อนหลังให้ครูผู้สอนเปิดดูหรือสั่งพิมพ์ได้ทันที
+    function openAdminWorksheetPdf(idx) {
+      const w = (state.worksheetResults || [])[idx];
+      if (!w) return;
+      let answers = [];
+      try { answers = JSON.parse(w.answersJson || '[]'); } catch (e) {}
+      const fakeCourse = { code: w.courseCode || '', name: w.courseName || '', level: w.level || '', semester: w.semester || '' };
+      const fakeTopic = { title: w.topicTitle || '', worksheetTitle: w.worksheetTitle || 'ใบงานประจำเรื่อง' };
+      const fakeSub = {
+        studentName: w.studentName || '-',
+        studentId: w.studentId || '-',
+        dateFull: w.date || '-',
+        answers: answers.map(a => ({
+          question: a.question || '',
+          text: a.text || '',
+          audioUrl: a.audioUrl || '',
+          videoUrl: a.videoUrl || '',
+          videoDriveUrl: ''
+        }))
+      };
+      const html = buildWorksheetSubmissionPdfHTML(fakeCourse, fakeTopic, fakeSub);
+      openPdfPreview(`ใบงาน_${w.courseCode}_${w.studentName}.pdf`, fakeTopic.worksheetTitle, html);
     }
 
     // =========================================================================
