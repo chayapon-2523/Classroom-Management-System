@@ -1010,7 +1010,7 @@
       '    } else if (action === "submitExam") {',
       '      appendSheetObject(ss, "ExamResults", ["id","studentName","courseCode","courseName","level","semester","preScore","score","total","percent","passed","date","pdfUrl"], payload);',
       '    } else if (action === "savePostTestPdf") {',
-      '      const pdfUrl = savePdfFileToDrive(payload.pdfBase64, payload.fileName || "PostTest.pdf", "KruChayapon2569_PostTest_PDFs");',
+      '      const pdfUrl = savePdfFileToDrive(payload.pdfBase64, payload.fileName || "PostTest.pdf", "KruChayapon2569_PostTest_PDFs", "1i7jUKFhfmI_9tY63c5a7YbyBoFbZW-aN");',
       '      const rec = Object.assign({}, payload.record || {}, { pdfUrl: pdfUrl });',
       '      appendSheetObject(ss, "ExamResults", ["id","studentName","courseCode","courseName","level","semester","preScore","score","total","percent","passed","date","pdfUrl"], rec);',
       '      return ContentService.createTextOutput(JSON.stringify({ status: "success", pdfUrl: pdfUrl })).setMimeType(ContentService.MimeType.JSON);',
@@ -1245,14 +1245,27 @@
       '  });',
       '}',
       '',
-      'function savePdfFileToDrive(dataUri, fileName, folderName) {',
+      'function savePdfFileToDrive(dataUri, fileName, folderName, folderId) {',
       '  if (!dataUri) return "";',
-      '  const folders = DriveApp.getFoldersByName(folderName);',
-      '  const folder = folders.hasNext() ? folders.next() : DriveApp.createFolder(folderName);',
+      '  let folder = null;',
+      '  if (folderId) {',
+      '    try {',
+      '      folder = DriveApp.getFolderById(folderId);',
+      '    } catch (e) {',
+      '      folder = null;',
+      '    }',
+      '  }',
+      '  if (!folder) {',
+      '    const folders = DriveApp.getFoldersByName(folderName);',
+      '    folder = folders.hasNext() ? folders.next() : DriveApp.createFolder(folderName);',
+      '  }',
       '  const parts = String(dataUri).split(",");',
-      '  const base64Str = parts.length > 1 ? parts[1] : parts[0];',
+      '  const base64Str = (parts.length > 1 ? parts[1] : parts[0]).replace(/\\s+/g, "");',
+      '  if (!base64Str || base64Str.length < 100) return "";',
+      '  const safeName = String(fileName || "document.pdf").replace(/[\\/\\\\:*?"<>|]/g, "_");',
       '  const bytes = Utilities.base64Decode(base64Str);',
-      '  const blob = Utilities.newBlob(bytes, "application/pdf", fileName);',
+      '  if (!bytes || bytes.length < 500) return "";',
+      '  const blob = Utilities.newBlob(bytes, "application/pdf", safeName);',
       '  const file = folder.createFile(blob);',
       '  file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);',
       '  return file.getUrl();',
@@ -1691,32 +1704,199 @@
       openModal('image-preview-modal');
     }
 
-    async function generatePdfBase64FromHtml(innerHtml) {
-      try {
-        if (typeof html2pdf === 'undefined') return '';
-        const wrapper = document.createElement('div');
-        wrapper.style.position = 'fixed';
-        wrapper.style.left = '-99999px';
-        wrapper.style.top = '0';
-        wrapper.style.width = '790px';
-        wrapper.style.padding = '24px';
-        wrapper.style.background = '#ffffff';
-        wrapper.style.fontFamily = "'Sarabun', 'Prompt', sans-serif";
-        wrapper.innerHTML = innerHtml;
-        document.body.appendChild(wrapper);
+    // แสดง/ซ่อนหน้าต่างแจ้งสถานะระหว่างสร้างไฟล์ PDF เพื่อป้องกันการปิดหน้าก่อนบันทึกเสร็จ
+    function showPdfProgressOverlay(message = 'กำลังจัดทำไฟล์ PDF และบันทึกลง Google Drive...') {
+      hidePdfProgressOverlay();
+      const overlay = document.createElement('div');
+      overlay.id = 'pdf-gen-overlay';
+      overlay.className = 'fixed inset-0 z-[95] bg-slate-900/65 backdrop-blur-sm flex items-center justify-center p-4 no-print';
+      overlay.innerHTML = `
+        <div class="bg-white rounded-3xl max-w-sm w-full p-6 text-center shadow-2xl border border-slate-100 space-y-3">
+          <div class="w-12 h-12 mx-auto rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+            <i class="fa-solid fa-spinner fa-spin text-2xl"></i>
+          </div>
+          <h4 class="font-bold text-slate-800 text-sm sm:text-base">${escapeHtmlAttr(message)}</h4>
+          <p class="text-xs text-slate-500">กรุณารอสักครู่ และอย่าเพิ่งปิดหน้าต่างนี้ครับ</p>
+        </div>
+      `;
+      document.body.appendChild(overlay);
+    }
 
-        const opt = {
-          margin: 8,
-          image: { type: 'jpeg', quality: 0.92 },
-          html2canvas: { scale: 1.75, useCORS: true },
-          jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
-        };
-        const dataUri = await html2pdf().set(opt).from(wrapper).outputPdf('datauristring');
-        wrapper.remove();
-        return dataUri || '';
+    function hidePdfProgressOverlay() {
+      const el = document.getElementById('pdf-gen-overlay');
+      if (el) el.remove();
+    }
+
+    // รอให้รูปภาพทั้งหมดภายในเอกสารโหลดเสร็จ (พร้อม timeout เพื่อไม่ให้ค้าง)
+    async function waitForImagesInElement(rootEl, timeoutMs = 4000) {
+      const imgs = Array.from(rootEl.querySelectorAll('img'));
+      if (!imgs.length) return;
+      await Promise.all(imgs.map(img => new Promise(resolve => {
+        if (img.complete) return resolve();
+        const timer = setTimeout(resolve, timeoutMs);
+        img.addEventListener('load', () => { clearTimeout(timer); resolve(); }, { once: true });
+        img.addEventListener('error', () => { clearTimeout(timer); resolve(); }, { once: true });
+      })));
+    }
+
+    // ตรวจสอบว่า canvas ที่ html2canvas แปลงออกมาเป็นหน้าว่างสีขาวหรือไม่
+    function isCanvasMostlyBlank(canvas) {
+      if (!canvas || canvas.width < 10 || canvas.height < 10) return true;
+      try {
+        const sampleSize = 80;
+        const tmp = document.createElement('canvas');
+        tmp.width = sampleSize;
+        tmp.height = sampleSize;
+        const tctx = tmp.getContext('2d');
+        tctx.fillStyle = '#ffffff';
+        tctx.fillRect(0, 0, sampleSize, sampleSize);
+        tctx.drawImage(canvas, 0, 0, sampleSize, sampleSize);
+        const data = tctx.getImageData(0, 0, sampleSize, sampleSize).data;
+        let nonWhitePixels = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          const r = data[i];
+          const g = data[i + 1];
+          const b = data[i + 2];
+          if (r < 245 || g < 245 || b < 245) {
+            nonWhitePixels++;
+            if (nonWhitePixels >= 12) return false;
+          }
+        }
+        return true;
+      } catch (err) {
+        console.warn('Canvas blank check skipped:', err);
+        return false;
+      }
+    }
+
+    // แปลง Data URI เป็น Blob เพื่อดาวน์โหลดไฟล์ PDF ได้เสถียรทุกเบราว์เซอร์
+    function dataUriToBlob(dataUri) {
+      const parts = String(dataUri || '').split(',');
+      const base64 = (parts.length > 1 ? parts[1] : parts[0]).replace(/\s+/g, '');
+      const binary = atob(base64);
+      const len = binary.length;
+      const bytes = new Uint8Array(len);
+      for (let i = 0; i < len; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      return new Blob([bytes], { type: 'application/pdf' });
+    }
+
+    // Engine หลักสำหรับสร้าง PDF Base64 แบบไม่เกิดหน้าเปล่า (แก้บั๊ก left:-99999px, scrollY และ Mobile WebView)
+    async function generatePdfBase64FromHtml(innerHtml, loadingMessage = 'กำลังจัดทำไฟล์ PDF และบันทึกลง Google Drive...') {
+      if (typeof html2pdf === 'undefined') return '';
+      const savedScrollX = window.scrollX || window.pageXOffset || 0;
+      const savedScrollY = window.scrollY || window.pageYOffset || 0;
+      let stageHost = null;
+
+      try {
+        showPdfProgressOverlay(loadingMessage);
+
+        // รอฟอนต์ภาษาไทย (Sarabun / Prompt) ให้พร้อมก่อนวาดลง canvas
+        if (document.fonts && document.fonts.ready) {
+          await Promise.race([
+            document.fonts.ready,
+            new Promise(resolve => setTimeout(resolve, 2500))
+          ]);
+        }
+
+        // เลื่อนหน้าต่างกลับตำแหน่งบนสุดชั่วคราว (อยู่หลัง overlay เพื่อไม่ให้กระตุกสายตา)
+        // ป้องกันบั๊ก html2canvas เลื่อนกรอบจับภาพหลุดจนกลายเป็นหน้าขาว
+        window.scrollTo(0, 0);
+
+        stageHost = document.createElement('div');
+        stageHost.id = 'pdf-stage-host';
+        stageHost.style.position = 'absolute';
+        stageHost.style.top = '0';
+        stageHost.style.left = '0';
+        stageHost.style.width = '710px';
+        stageHost.style.padding = '0';
+        stageHost.style.margin = '0';
+        stageHost.style.background = '#ffffff';
+        stageHost.style.zIndex = '80';
+        stageHost.style.boxSizing = 'border-box';
+
+        const stagingEl = document.createElement('div');
+        stagingEl.style.width = '710px';
+        stagingEl.style.padding = '16px';
+        stagingEl.style.margin = '0';
+        stagingEl.style.background = '#ffffff';
+        stagingEl.style.color = '#0f172a';
+        stagingEl.style.fontFamily = "'Sarabun', 'Prompt', sans-serif";
+        stagingEl.style.boxSizing = 'border-box';
+        stagingEl.style.lineHeight = '1.5';
+        stagingEl.innerHTML = innerHtml;
+
+        stageHost.appendChild(stagingEl);
+        document.body.appendChild(stageHost);
+
+        await waitForImagesInElement(stagingEl, 4000);
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
+        // ปรับระดับ scale อัตโนมัติตามความสูงเนื้อหา เพื่อป้องกันเกินขีดจำกัดหน่วยความจำ canvas บนมือถือ (iOS Safari / LINE)
+        const docHeight = stagingEl.scrollHeight || 1000;
+        const primaryScale = docHeight > 4500 ? 1.0 : (docHeight > 2600 ? 1.25 : 1.5);
+        const attempts = primaryScale > 1.0 ? [primaryScale, 1.0] : [1.0];
+
+        for (const scaleVal of attempts) {
+          // ล้าง overlay เก่าของ html2pdf ถ้ามีค้าง
+          document.querySelectorAll('.html2pdf__overlay').forEach(ov => ov.remove());
+
+          const opt = {
+            margin: 8,
+            filename: 'document.pdf',
+            image: { type: 'jpeg', quality: 0.9 },
+            pagebreak: { mode: ['css', 'legacy'], avoid: ['tr', '.pdf-keep-together'] },
+            html2canvas: {
+              scale: scaleVal,
+              useCORS: true,
+              logging: false,
+              backgroundColor: '#ffffff',
+              scrollX: 0,
+              scrollY: 0,
+              x: 0,
+              y: 0,
+              windowWidth: 760
+            },
+            jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+          };
+
+          const worker = html2pdf().set(opt).from(stagingEl);
+          await worker.toContainer();
+
+          // บังคับให้ container ของ html2pdf มี opacity: 1 (วางซ้อนอยู่ใต้ #pdf-gen-overlay)
+          // ป้องกันบาง WebView ข้ามการวาด layer ที่เป็น opacity: 0 จนกลายเป็น PDF ขาว
+          document.querySelectorAll('.html2pdf__overlay').forEach(ov => {
+            ov.style.opacity = '1';
+            ov.style.zIndex = '85';
+            ov.style.backgroundColor = '#ffffff';
+          });
+
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          await worker.toCanvas();
+
+          const renderedCanvas = await worker.get('canvas');
+          if (renderedCanvas && !isCanvasMostlyBlank(renderedCanvas)) {
+            await worker.toPdf();
+            const dataUri = await worker.outputPdf('datauristring');
+            document.querySelectorAll('.html2pdf__overlay').forEach(ov => ov.remove());
+            const b64Part = String(dataUri || '').split(',')[1] || '';
+            if (dataUri && dataUri.includes('application/pdf') && b64Part.length > 500) {
+              return dataUri;
+            }
+          }
+          console.warn(`PDF render attempt at scale ${scaleVal} produced blank canvas, retrying...`);
+        }
+
+        return '';
       } catch (err) {
         console.warn('PDF base64 generation warning:', err);
         return '';
+      } finally {
+        document.querySelectorAll('.html2pdf__overlay').forEach(ov => ov.remove());
+        if (stageHost) stageHost.remove();
+        hidePdfProgressOverlay();
+        window.scrollTo(savedScrollX, savedScrollY);
       }
     }
 
@@ -3059,31 +3239,31 @@
     function buildPostTestPdfDocumentHTML(course, topic, resObj) {
       const optLabels = ['ก', 'ข', 'ค', 'ง'];
       const itemsHTML = (resObj.itemResults || []).map((it, idx) => `
-        <tr style="border-bottom: 1px solid #cbd5e1;">
-          <td style="padding: 8px; text-align: center; font-weight: 700; width: 45px;">${idx + 1}</td>
-          <td style="padding: 8px;">${escapeHtmlAttr(it.q)}</td>
-          <td style="padding: 8px;">${it.selectedIdx >= 0 ? `${optLabels[it.selectedIdx]}. ${escapeHtmlAttr(it.selectedText)}` : '-'}</td>
-          <td style="padding: 8px; text-align: center; font-weight: 700; width: 85px; color: ${it.isCorrect ? '#059669' : '#dc2626'};">
+        <tr style="border-bottom: 1px solid #cbd5e1; page-break-inside: avoid; break-inside: avoid;">
+          <td style="padding: 8px; text-align: center; font-weight: 700; width: 45px; vertical-align: top;">${idx + 1}</td>
+          <td style="padding: 8px; vertical-align: top;">${escapeHtmlAttr(it.q)}</td>
+          <td style="padding: 8px; vertical-align: top;">${it.selectedIdx >= 0 ? `${optLabels[it.selectedIdx]}. ${escapeHtmlAttr(it.selectedText)}` : '-'}</td>
+          <td style="padding: 8px; text-align: center; font-weight: 700; width: 85px; vertical-align: top; color: ${it.isCorrect ? '#059669' : '#dc2626'};">
             ${it.isCorrect ? 'ถูกต้อง' : 'ไม่ถูกต้อง'}
           </td>
         </tr>
       `).join('');
 
       return `
-        <div style="border: 3px solid #4338ca; padding: 26px; border-radius: 12px; background: #ffffff; color: #0f172a;">
+        <div style="width: 100%; box-sizing: border-box; border: 3px solid #4338ca; padding: 22px; border-radius: 12px; background: #ffffff; color: #0f172a; font-family: 'Sarabun', 'Prompt', sans-serif;">
           <div style="text-align: center; border-bottom: 2px solid #4f46e5; padding-bottom: 12px; margin-bottom: 16px;">
             <h1 style="font-size: 20px; font-weight: 800; color: #312e81; margin: 0;">รายงานผลการทำแบบทดสอบหลังเรียน (Post-Test)</h1>
-            <p style="font-size: 13.5px; color: #334155; margin-top: 6px;">
+            <p style="font-size: 13.5px; color: #334155; margin: 6px 0 0;">
               รายวิชา: ${escapeHtmlAttr(course.code)} ${escapeHtmlAttr(course.name)} &nbsp;|&nbsp; ระดับ${course.level} &nbsp;|&nbsp; ภาคเรียนที่ ${course.semester}
             </p>
-            <p style="font-size: 13px; color: #475569; margin-top: 4px;">
+            <p style="font-size: 13px; color: #475569; margin: 4px 0 0;">
               เรื่อง: ${escapeHtmlAttr(topic.title)}
             </p>
           </div>
 
           <div style="background: #eef2ff; border: 1.5px solid #6366f1; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; font-size: 13px;">
-            <p><strong>ผู้เข้าทดสอบ:</strong> ${escapeHtmlAttr(resObj.studentName)} &nbsp;&nbsp;|&nbsp;&nbsp; <strong>วันที่สอบ:</strong> ${resObj.dateFull}</p>
-            <p style="margin-top: 4px;">
+            <p style="margin: 0;"><strong>ผู้เข้าทดสอบ:</strong> ${escapeHtmlAttr(resObj.studentName)} &nbsp;&nbsp;|&nbsp;&nbsp; <strong>วันที่สอบ:</strong> ${resObj.dateFull}</p>
+            <p style="margin: 5px 0 0;">
               ${resObj.preScore !== '-' ? `<strong>คะแนนก่อนเรียน:</strong> ${resObj.preScore} &nbsp;&nbsp;|&nbsp;&nbsp;` : ''}
               <strong>คะแนนหลังเรียน:</strong> ${resObj.score} / ${resObj.total} คะแนน (ร้อยละ ${resObj.percent}) &nbsp;&nbsp;|&nbsp;&nbsp;
               <span style="color: ${resObj.passed ? '#059669' : '#dc2626'}; font-weight: 800;">${resObj.passed ? 'ผ่านเกณฑ์ (≥ 70%)' : 'ไม่ผ่านเกณฑ์'}</span>
@@ -3093,33 +3273,44 @@
           <table style="width: 100%; border-collapse: collapse; font-size: 12.5px; border: 1px solid #cbd5e1;">
             <thead>
               <tr style="background: #e0e7ff; color: #312e81;">
-                <th style="padding: 8px; text-align: center;">ข้อที่</th>
-                <th style="padding: 8px; text-align: left;">คำถาม</th>
-                <th style="padding: 8px; text-align: left;">คำตอบที่เลือก</th>
-                <th style="padding: 8px; text-align: center;">ผลการตรวจ</th>
+                <th style="padding: 8px; text-align: center; border-bottom: 1px solid #cbd5e1;">ข้อที่</th>
+                <th style="padding: 8px; text-align: left; border-bottom: 1px solid #cbd5e1;">คำถาม</th>
+                <th style="padding: 8px; text-align: left; border-bottom: 1px solid #cbd5e1;">คำตอบที่เลือก</th>
+                <th style="padding: 8px; text-align: center; border-bottom: 1px solid #cbd5e1;">ผลการตรวจ</th>
               </tr>
             </thead>
             <tbody>${itemsHTML}</tbody>
           </table>
 
-          <div style="margin-top: 32px; display: flex; justify-content: space-around; text-align: center; font-size: 13px;">
-            <div>
-              <p>ลงชื่อ .......................................................</p>
-              <p style="margin-top: 4px;">(${escapeHtmlAttr(resObj.studentName)})</p>
-              <p style="color: #64748b;">ผู้เรียน</p>
-            </div>
-            <div>
-              <p>ลงชื่อ .......................................................</p>
-              <p style="margin-top: 4px;">(.......................................................)</p>
-              <p style="color: #64748b;">ครูผู้สอน</p>
-            </div>
-          </div>
+          <table class="pdf-keep-together" style="width: 100%; border-collapse: collapse; margin-top: 32px; font-size: 13px; text-align: center; page-break-inside: avoid; break-inside: avoid;">
+            <tr>
+              <td style="width: 50%; padding: 6px; vertical-align: top; border: none;">
+                <p style="margin: 0;">ลงชื่อ .......................................................</p>
+                <p style="margin: 4px 0 0;">(${escapeHtmlAttr(resObj.studentName)})</p>
+                <p style="margin: 2px 0 0; color: #64748b;">ผู้เรียน</p>
+              </td>
+              <td style="width: 50%; padding: 6px; vertical-align: top; border: none;">
+                <p style="margin: 0;">ลงชื่อ .......................................................</p>
+                <p style="margin: 4px 0 0;">(.......................................................)</p>
+                <p style="margin: 2px 0 0; color: #64748b;">ครูผู้สอน</p>
+              </td>
+            </tr>
+          </table>
         </div>
       `;
     }
 
     function renderTopicPostResultBannerHTML(course, topic, resObj) {
       if (resObj.passed) {
+        let statusHTML = '';
+        if (resObj.pdfStatus === 'saved' && resObj.pdfUrl) {
+          statusHTML = `<p class="text-xs text-emerald-700 font-semibold"><i class="fa-brands fa-google-drive mr-1"></i>บันทึกไฟล์ PDF ลง Google Drive เรียบร้อยแล้ว!</p>`;
+        } else if (resObj.pdfStatus === 'error') {
+          statusHTML = `<p class="text-xs text-rose-700 font-semibold"><i class="fa-solid fa-triangle-exclamation mr-1"></i>ยังไม่สามารถอัปโหลดไฟล์ PDF ขึ้น Google Drive ได้ (คะแนนถูกบันทึกแล้ว) สามารถกดลองบันทึกซ้ำหรือดาวน์โหลด PDF เก็บไว้ได้</p>`;
+        } else {
+          statusHTML = `<p class="text-xs text-emerald-700 font-semibold"><i class="fa-solid fa-spinner fa-spin mr-1"></i>กำลังจัดทำและบันทึกไฟล์ PDF ลง Google Drive อัตโนมัติ...</p>`;
+        }
+
         return `
           <div class="p-6 rounded-2xl bg-emerald-50 border-2 border-emerald-400 text-center space-y-3 fade-in">
             <div class="w-14 h-14 mx-auto rounded-full bg-emerald-500 text-white flex items-center justify-center text-2xl shadow-md">
@@ -3127,14 +3318,21 @@
             </div>
             <h4 class="text-xl font-bold text-emerald-800">ยินดีด้วย! คุณสอบผ่านเกณฑ์ร้อยละ 70 ขึ้นไป</h4>
             <p class="text-sm text-emerald-700">คะแนนหลังเรียน: <strong>${resObj.score} / ${resObj.total}</strong> คะแนน (คิดเป็น <strong>ร้อยละ ${resObj.percent}</strong>)</p>
-            <p class="text-xs text-emerald-700 font-semibold">
-              <i class="fa-brands fa-google-drive mr-1"></i>
-              ${resObj.pdfUrl ? 'บันทึกไฟล์ PDF ลง Google Drive เรียบร้อยแล้ว!' : 'กำลังบันทึกไฟล์ PDF ลง Google Drive อัตโนมัติ...'}
-            </p>
+            ${statusHTML}
             <div class="pt-2 flex flex-wrap justify-center gap-3">
               <button type="button" onclick="openPostTestPdfModal('${course.id}', '${topic.id}')" class="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm shadow-md flex items-center gap-2">
                 <i class="fa-solid fa-file-pdf"></i> เปิดดู / ดาวน์โหลด PDF
               </button>
+              ${resObj.pdfUrl ? `
+                <a href="${resObj.pdfUrl}" target="_blank" rel="noopener noreferrer" class="px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-sm shadow-md flex items-center gap-2">
+                  <i class="fa-brands fa-google-drive"></i> เปิดไฟล์บน Google Drive
+                </a>
+              ` : ''}
+              ${resObj.pdfStatus === 'error' ? `
+                <button type="button" onclick="retrySavePostTestPdf('${course.id}', '${topic.id}')" class="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm shadow-md flex items-center gap-2">
+                  <i class="fa-solid fa-rotate-right"></i> ลองบันทึก PDF ลง Drive อีกครั้ง
+                </button>
+              ` : ''}
               <button type="button" onclick="closeTopic()" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-sm">
                 กลับหน้ารวมเรื่องในรายวิชา
               </button>
@@ -3192,6 +3390,68 @@
       openPdfPreview(`ใบงาน_${course.code}.pdf`, 'เอกสารใบงานประจำเรื่อง (PDF)', html);
     }
 
+    async function uploadPostTestResultToDrive(course, topic, resObj, rec) {
+      resObj.pdfStatus = 'saving';
+      renderCurrentView();
+
+      const pdfHtml = buildPostTestPdfDocumentHTML(course, topic, resObj);
+      const pdfBase64 = await generatePdfBase64FromHtml(pdfHtml, 'กำลังสร้างไฟล์ PDF ผลสอบหลังเรียนและบันทึกลง Google Drive...');
+
+      if (!pdfBase64) {
+        resObj.pdfStatus = 'error';
+        if (state.scriptUrl) {
+          await cloudPost('submitExam', rec);
+        }
+        saveLocalState();
+        showToast('บันทึกคะแนนแล้ว แต่ไม่สามารถสร้างไฟล์ PDF อัตโนมัติได้ กรุณากดลองใหม่อีกครั้งหรือดาวน์โหลด PDF เอง', 'warning');
+        renderCurrentView();
+        return;
+      }
+
+      const fileName = `PostTest_${course.code}_${resObj.studentName}_${Date.now()}.pdf`;
+      const cloudRes = await cloudPost('savePostTestPdf', {
+        pdfBase64,
+        fileName,
+        record: rec
+      });
+
+      if (cloudRes && cloudRes.status === 'success' && cloudRes.pdfUrl) {
+        rec.pdfUrl = cloudRes.pdfUrl;
+        resObj.pdfUrl = cloudRes.pdfUrl;
+        resObj.pdfStatus = 'saved';
+        saveLocalState();
+        showToast('บันทึกไฟล์ PDF ผลการสอบหลังเรียนลง Google Drive สำเร็จ!', 'success');
+      } else {
+        resObj.pdfStatus = 'error';
+        saveLocalState();
+        showToast('อัปโหลดไฟล์ PDF ลง Google Drive ไม่สำเร็จ กรุณากดลองบันทึกซ้ำ', 'warning');
+      }
+      renderCurrentView();
+    }
+
+    async function retrySavePostTestPdf(courseId, topicId) {
+      const course = state.courses.find(c => c.id === courseId);
+      const topic = course && (course.topics || []).find(t => t.id === topicId);
+      const resObj = state.topicPostResult;
+      if (!course || !topic || !resObj) return;
+      const rec = state.examResults.find(r => r.id === resObj.recordId) || {
+        id: resObj.recordId || Date.now(),
+        studentName: resObj.studentName,
+        courseCode: course.code,
+        courseName: `${course.name} (${topic.title})`,
+        level: course.level,
+        semester: course.semester,
+        preScore: resObj.preScore,
+        score: resObj.score,
+        total: resObj.total,
+        percent: resObj.percent,
+        passed: true,
+        date: new Date().toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' }),
+        pdfUrl: ''
+      };
+      await uploadPostTestResultToDrive(course, topic, resObj, rec);
+    }
+
     async function submitTopicPostTest(e, courseId, topicId) {
       e.preventDefault();
       const course = state.courses.find(c => c.id === courseId);
@@ -3226,8 +3486,10 @@
       const dateShort = new Date().toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' });
       const dateFull = new Date().toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' });
       const preScoreStr = state.topicPreResult ? `${state.topicPreResult.score}/${state.topicPreResult.total}` : '-';
+      const recordId = Date.now();
 
       const resObj = {
+        recordId,
         studentName,
         score,
         total,
@@ -3236,13 +3498,14 @@
         preScore: preScoreStr,
         dateFull,
         itemResults,
-        pdfUrl: ''
+        pdfUrl: '',
+        pdfStatus: passed ? 'saving' : 'none'
       };
       state.topicPostResult = resObj;
 
       if (passed) {
         const rec = {
-          id: Date.now(),
+          id: recordId,
           studentName,
           courseCode: course.code,
           courseName: `${course.name} (${topic.title})`,
@@ -3259,23 +3522,7 @@
         state.examResults.unshift(rec);
         saveLocalState();
         showToast(`ยินดีด้วย! สอบผ่าน (${percent}%) กำลังบันทึกไฟล์ PDF ลง Google Drive...`, 'success');
-        renderCurrentView();
-
-        const pdfHtml = buildPostTestPdfDocumentHTML(course, topic, resObj);
-        const pdfBase64 = await generatePdfBase64FromHtml(pdfHtml);
-        const fileName = `PostTest_${course.code}_${studentName}_${Date.now()}.pdf`;
-        const cloudRes = await cloudPost('savePostTestPdf', {
-          pdfBase64,
-          fileName,
-          record: rec
-        });
-        if (cloudRes && cloudRes.status === 'success' && cloudRes.pdfUrl) {
-          rec.pdfUrl = cloudRes.pdfUrl;
-          resObj.pdfUrl = cloudRes.pdfUrl;
-          saveLocalState();
-          showToast('บันทึกไฟล์ PDF ผลการสอบหลังเรียนลง Google Drive สำเร็จ!', 'success');
-          renderCurrentView();
-        }
+        await uploadPostTestResultToDrive(course, topic, resObj, rec);
       } else {
         showToast(`ยังไม่ผ่านเกณฑ์ร้อยละ 70 (ได้ร้อยละ ${percent}) กรุณาลองใหม่อีกครั้ง`, 'warning');
         renderCurrentView();
@@ -3536,7 +3783,7 @@
     function buildReadingPdfDocumentHTML(readingItem, resObj) {
       const optLabels = ['ก', 'ข', 'ค', 'ง'];
       const itemsHTML = (resObj.itemResults || []).map((it, idx) => `
-        <tr style="border-bottom: 1px solid #cbd5e1;">
+        <tr style="border-bottom: 1px solid #cbd5e1; page-break-inside: avoid; break-inside: avoid;">
           <td style="padding: 8px; text-align: center; font-weight: 700; vertical-align: top; width: 45px;">${idx + 1}</td>
           <td style="padding: 8px; vertical-align: top;">${escapeHtmlAttr(it.q)}</td>
           <td style="padding: 8px; vertical-align: top;">${it.selectedIdx >= 0 ? `${optLabels[it.selectedIdx]}. ${escapeHtmlAttr(it.selectedText)}` : '-'}</td>
@@ -3547,23 +3794,25 @@
       `).join('');
 
       return `
-        <div style="border: 3px solid #0f766e; padding: 26px; border-radius: 12px; background: #ffffff; color: #0f172a;">
+        <div style="width: 100%; box-sizing: border-box; border: 3px solid #0f766e; padding: 22px; border-radius: 12px; background: #ffffff; color: #0f172a; font-family: 'Sarabun', 'Prompt', sans-serif;">
           <div style="text-align: center; border-bottom: 2px solid #0d9488; padding-bottom: 12px; margin-bottom: 16px;">
             <h1 style="font-size: 21px; font-weight: 800; color: #115e59; margin: 0;">แบบทดสอบกิจกรรมส่งเสริมการอ่านเพื่อการเรียนรู้</h1>
-            <p style="font-size: 14px; font-weight: 700; color: #334155; margin-top: 6px;">
+            <p style="font-size: 14px; font-weight: 700; color: #334155; margin: 6px 0 0;">
               ชื่อผู้เรียน: ${escapeHtmlAttr(resObj.studentName)} &nbsp;&nbsp;|&nbsp;&nbsp; ระดับชั้น: ระดับ${resObj.level}
             </p>
-            <p style="font-size: 13px; color: #475569; margin-top: 4px;">
+            <p style="font-size: 13px; color: #475569; margin: 4px 0 0;">
               เรื่อง: ${escapeHtmlAttr(readingItem.title)} &nbsp;&nbsp;|&nbsp;&nbsp; วันที่ทำแบบทดสอบ: ${resObj.dateFull}
             </p>
           </div>
 
-          <div style="background: #f0fdfa; border: 1.5px solid #14b8a6; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; display: flex; justify-content: space-between; font-size: 13px;">
-            <span><strong>คะแนนที่ทำได้:</strong> ${resObj.score} / ${resObj.total} คะแนน (คิดเป็นร้อยละ ${resObj.percent})</span>
-            <span style="color: #0f766e; font-weight: 800;">ผลการประเมิน: ผ่านเกณฑ์ (ร้อยละ 80 ขึ้นไป)</span>
-          </div>
+          <table style="width: 100%; border-collapse: collapse; background: #f0fdfa; border: 1.5px solid #14b8a6; border-radius: 8px; margin-bottom: 14px; font-size: 13px;">
+            <tr>
+              <td style="padding: 10px 14px; border: none;"><strong>คะแนนที่ทำได้:</strong> ${resObj.score} / ${resObj.total} คะแนน (คิดเป็นร้อยละ ${resObj.percent})</td>
+              <td style="padding: 10px 14px; border: none; text-align: right; color: #0f766e; font-weight: 800;">ผลการประเมิน: ผ่านเกณฑ์ (ร้อยละ 80 ขึ้นไป)</td>
+            </tr>
+          </table>
 
-          <h3 style="font-size: 14px; font-weight: 700; margin-bottom: 8px; color: #0f172a;">ผลการทำแบบทดสอบทุกข้อตามลำดับ</h3>
+          <h3 style="font-size: 14px; font-weight: 700; margin: 0 0 8px; color: #0f172a;">ผลการทำแบบทดสอบทุกข้อตามลำดับ</h3>
           <table style="width: 100%; border-collapse: collapse; font-size: 12.5px; border: 1px solid #cbd5e1;">
             <thead>
               <tr style="background: #ccfbf1; color: #115e59; border-bottom: 1px solid #99f6e4;">
@@ -3578,24 +3827,35 @@
             </tbody>
           </table>
 
-          <div style="margin-top: 34px; display: flex; justify-content: space-around; text-align: center; font-size: 13px;">
-            <div>
-              <p>ลงชื่อ .......................................................</p>
-              <p style="margin-top: 4px;">(${escapeHtmlAttr(resObj.studentName)})</p>
-              <p style="color: #64748b;">ผู้เรียน</p>
-            </div>
-            <div>
-              <p>ลงชื่อ .......................................................</p>
-              <p style="margin-top: 4px;">(.......................................................)</p>
-              <p style="color: #64748b;">ครูผู้สอน / ผู้รับรองผลการทำกิจกรรม</p>
-            </div>
-          </div>
+          <table class="pdf-keep-together" style="width: 100%; border-collapse: collapse; margin-top: 34px; text-align: center; font-size: 13px; page-break-inside: avoid; break-inside: avoid;">
+            <tr>
+              <td style="width: 50%; padding: 6px; vertical-align: top; border: none;">
+                <p style="margin: 0;">ลงชื่อ .......................................................</p>
+                <p style="margin: 4px 0 0;">(${escapeHtmlAttr(resObj.studentName)})</p>
+                <p style="margin: 2px 0 0; color: #64748b;">ผู้เรียน</p>
+              </td>
+              <td style="width: 50%; padding: 6px; vertical-align: top; border: none;">
+                <p style="margin: 0;">ลงชื่อ .......................................................</p>
+                <p style="margin: 4px 0 0;">(.......................................................)</p>
+                <p style="margin: 2px 0 0; color: #64748b;">ครูผู้สอน / ผู้รับรองผลการทำกิจกรรม</p>
+              </td>
+            </tr>
+          </table>
         </div>
       `;
     }
 
     function renderReadingResultBannerHTML(readingItem, resObj) {
       if (resObj.passed) {
+        let statusHTML = '';
+        if (resObj.pdfStatus === 'saved' && resObj.pdfUrl) {
+          statusHTML = `<p class="text-xs text-emerald-700 font-semibold"><i class="fa-brands fa-google-drive mr-1"></i>บันทึกไฟล์ PDF ขึ้น Google Drive อัตโนมัติเรียบร้อยแล้ว!</p>`;
+        } else if (resObj.pdfStatus === 'error') {
+          statusHTML = `<p class="text-xs text-rose-700 font-semibold"><i class="fa-solid fa-triangle-exclamation mr-1"></i>ยังไม่สามารถอัปโหลดไฟล์ PDF ขึ้น Google Drive ได้ สามารถกดลองบันทึกซ้ำหรือดาวน์โหลด PDF เก็บไว้ได้</p>`;
+        } else {
+          statusHTML = `<p class="text-xs text-emerald-700 font-semibold"><i class="fa-solid fa-spinner fa-spin mr-1"></i>กำลังจัดทำและบันทึกไฟล์ PDF ขึ้น Google Drive อัตโนมัติ...</p>`;
+        }
+
         return `
           <div class="p-6 rounded-2xl bg-emerald-50 border-2 border-emerald-400 text-center space-y-3 fade-in">
             <div class="w-14 h-14 mx-auto rounded-full bg-emerald-500 text-white flex items-center justify-center text-2xl shadow-md">
@@ -3603,14 +3863,21 @@
             </div>
             <h4 class="text-xl font-bold text-emerald-800">ยินดีด้วย! คุณผ่านเกณฑ์กิจกรรมส่งเสริมการอ่าน (ร้อยละ 80 ขึ้นไป)</h4>
             <p class="text-sm text-emerald-700">ได้คะแนน <strong>${resObj.score} / ${resObj.total}</strong> คะแนน (คิดเป็น <strong>ร้อยละ ${resObj.percent}</strong>)</p>
-            <p class="text-xs text-emerald-700 font-semibold">
-              <i class="fa-brands fa-google-drive mr-1"></i>
-              ${resObj.pdfUrl ? 'บันทึกไฟล์ PDF ขึ้น Google Drive อัตโนมัติเรียบร้อยแล้ว!' : 'กำลังบันทึกไฟล์ PDF ขึ้น Google Drive อัตโนมัติ...'}
-            </p>
+            ${statusHTML}
             <div class="pt-2 flex flex-wrap justify-center gap-3">
               <button type="button" onclick="openReadingPdfModal('${readingItem.id}')" class="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-sm shadow-md flex items-center gap-2">
                 <i class="fa-solid fa-file-pdf"></i> เปิดดู / ดาวน์โหลด / พิมพ์ไฟล์ PDF
               </button>
+              ${resObj.pdfUrl ? `
+                <a href="${resObj.pdfUrl}" target="_blank" rel="noopener noreferrer" class="px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold text-sm shadow-md flex items-center gap-2">
+                  <i class="fa-brands fa-google-drive"></i> เปิดไฟล์บน Google Drive
+                </a>
+              ` : ''}
+              ${resObj.pdfStatus === 'error' ? `
+                <button type="button" onclick="retrySaveReadingPdf('${readingItem.id}')" class="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold text-sm shadow-md flex items-center gap-2">
+                  <i class="fa-solid fa-rotate-right"></i> ลองบันทึก PDF ลง Drive อีกครั้ง
+                </button>
+              ` : ''}
               <button type="button" onclick="closeReadingActivity()" class="px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold text-sm">
                 กลับหน้ารายการส่งเสริมการอ่าน
               </button>
@@ -3645,6 +3912,60 @@
       openPdfPreview(`แบบทดสอบส่งเสริมการอ่าน_${state.readingPostResult.studentName}.pdf`, 'แบบทดสอบกิจกรรมส่งเสริมการอ่านเพื่อการเรียนรู้ (PDF)', html);
     }
 
+    async function uploadReadingResultToDrive(item, resObj, rec) {
+      resObj.pdfStatus = 'saving';
+      renderCurrentView();
+
+      const pdfHtml = buildReadingPdfDocumentHTML(item, resObj);
+      const pdfBase64 = await generatePdfBase64FromHtml(pdfHtml, 'กำลังสร้างไฟล์ PDF กิจกรรมส่งเสริมการอ่านและบันทึกลง Google Drive...');
+
+      if (!pdfBase64) {
+        resObj.pdfStatus = 'error';
+        saveLocalState();
+        showToast('ยังไม่สามารถสร้างไฟล์ PDF อัตโนมัติได้ กรุณากดลองใหม่อีกครั้งหรือดาวน์โหลด PDF เอง', 'warning');
+        renderCurrentView();
+        return;
+      }
+
+      const fileName = `ส่งเสริมการอ่าน_${resObj.studentName}_${Date.now()}.pdf`;
+      const cloudRes = await cloudPost('saveReadingPdf', {
+        pdfBase64,
+        fileName,
+        record: rec
+      });
+      if (cloudRes && cloudRes.status === 'success' && cloudRes.pdfUrl) {
+        rec.pdfUrl = cloudRes.pdfUrl;
+        resObj.pdfUrl = cloudRes.pdfUrl;
+        resObj.pdfStatus = 'saved';
+        saveLocalState();
+        showToast('บันทึกไฟล์ PDF กิจกรรมส่งเสริมการอ่านลง Google Drive สำเร็จ!', 'success');
+      } else {
+        resObj.pdfStatus = 'error';
+        saveLocalState();
+        showToast('อัปโหลดไฟล์ PDF ลง Google Drive ไม่สำเร็จ กรุณากดลองบันทึกซ้ำ', 'warning');
+      }
+      renderCurrentView();
+    }
+
+    async function retrySaveReadingPdf(readingId) {
+      const item = state.readingActivities.find(r => r.id === readingId);
+      const resObj = state.readingPostResult;
+      if (!item || !resObj) return;
+      const rec = state.readingResults.find(r => r.id === resObj.recordId) || {
+        id: resObj.recordId || Date.now(),
+        studentName: resObj.studentName,
+        level: resObj.level,
+        readingTitle: item.title,
+        score: resObj.score,
+        total: resObj.total,
+        percent: resObj.percent,
+        passed: true,
+        date: new Date().toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' }),
+        pdfUrl: ''
+      };
+      await uploadReadingResultToDrive(item, resObj, rec);
+    }
+
     async function submitReadingQuiz(e, readingId) {
       e.preventDefault();
       const item = state.readingActivities.find(r => r.id === readingId);
@@ -3673,8 +3994,10 @@
       const passed = percent >= 80;
       const dateShort = new Date().toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' });
       const dateFull = new Date().toLocaleDateString('th-TH', { year: 'numeric', month: 'long', day: 'numeric' });
+      const recordId = Date.now();
 
       const resObj = {
+        recordId,
         studentName,
         level,
         score,
@@ -3683,13 +4006,14 @@
         passed,
         dateFull,
         itemResults,
-        pdfUrl: ''
+        pdfUrl: '',
+        pdfStatus: passed ? 'saving' : 'none'
       };
       state.readingPostResult = resObj;
 
       if (passed) {
         const rec = {
-          id: Date.now(),
+          id: recordId,
           studentName,
           level,
           readingTitle: item.title,
@@ -3703,23 +4027,7 @@
         state.readingResults.unshift(rec);
         saveLocalState();
         showToast(`ยินดีด้วย! สอบผ่าน (${percent}%) กำลังบันทึกไฟล์ PDF ลง Google Drive...`, 'success');
-        renderCurrentView();
-
-        const pdfHtml = buildReadingPdfDocumentHTML(item, resObj);
-        const pdfBase64 = await generatePdfBase64FromHtml(pdfHtml);
-        const fileName = `ส่งเสริมการอ่าน_${studentName}_${Date.now()}.pdf`;
-        const cloudRes = await cloudPost('saveReadingPdf', {
-          pdfBase64,
-          fileName,
-          record: rec
-        });
-        if (cloudRes && cloudRes.status === 'success' && cloudRes.pdfUrl) {
-          rec.pdfUrl = cloudRes.pdfUrl;
-          resObj.pdfUrl = cloudRes.pdfUrl;
-          saveLocalState();
-          showToast('บันทึกไฟล์ PDF กิจกรรมส่งเสริมการอ่านลง Google Drive สำเร็จ!', 'success');
-          renderCurrentView();
-        }
+        await uploadReadingResultToDrive(item, resObj, rec);
       } else {
         showToast(`ยังไม่ผ่านเกณฑ์ร้อยละ 80 (ได้ร้อยละ ${percent}) กรุณาลองใหม่อีกครั้ง`, 'warning');
         renderCurrentView();
@@ -3938,18 +4246,20 @@
           ${imagesHTML}
         </div>
 
-        <div style="margin-top: 32px; display: flex; justify-content: space-around; text-align: center; font-size: 13px;">
-          <div>
-            <p>ลงชื่อ .......................................................</p>
-            <p style="margin-top: 4px;">(${escapeHtmlAttr(name)})</p>
-            <p style="color: #64748b;">ผู้รายงานกิจกรรม</p>
-          </div>
-          <div>
-            <p>ลงชื่อ .......................................................</p>
-            <p style="margin-top: 4px;">(.......................................................)</p>
-            <p style="color: #64748b;">ครูผู้รับรอง / เสนอขอคะแนน กพช.</p>
-          </div>
-        </div>
+        <table class="pdf-keep-together" style="width: 100%; border-collapse: collapse; margin-top: 32px; text-align: center; font-size: 13px; page-break-inside: avoid; break-inside: avoid;">
+          <tr>
+            <td style="width: 50%; padding: 6px; vertical-align: top; border: none;">
+              <p style="margin: 0;">ลงชื่อ .......................................................</p>
+              <p style="margin: 4px 0 0;">(${escapeHtmlAttr(name)})</p>
+              <p style="margin: 2px 0 0; color: #64748b;">ผู้รายงานกิจกรรม</p>
+            </td>
+            <td style="width: 50%; padding: 6px; vertical-align: top; border: none;">
+              <p style="margin: 0;">ลงชื่อ .......................................................</p>
+              <p style="margin: 4px 0 0;">(.......................................................)</p>
+              <p style="margin: 2px 0 0; color: #64748b;">ครูผู้รับรอง / เสนอขอคะแนน กพช.</p>
+            </td>
+          </tr>
+        </table>
       `;
 
       const reportRecord = {
@@ -3969,10 +4279,12 @@
       saveLocalState();
 
       const pdfFileName = `รายงานกพช_${name}_${Date.now()}.pdf`;
-      showToast('สร้างเอกสารรายงาน กพช. และกำลังบันทึกไฟล์ PDF ขึ้น Google Drive อัตโนมัติ...', 'info');
+      const pdfBase64 = await generatePdfBase64FromHtml(html, 'กำลังสร้างไฟล์ PDF รายงานกิจกรรม กพช. และบันทึกลง Google Drive...');
       openPdfPreview(`รายงานกพช_${name}.pdf`, 'เอกสารรายงานกิจกรรม กพช. (PDF)', html);
 
-      const pdfBase64 = await generatePdfBase64FromHtml(html);
+      if (pdfBase64) {
+        showToast('กำลังอัปโหลดไฟล์ PDF รายงานกิจกรรม กพช. ขึ้น Google Drive...', 'info');
+      }
       const res = await cloudPost('submitActivity', {
         ...reportRecord,
         images: [...state.activityTempImages],
@@ -3985,6 +4297,8 @@
         if (res.imageUrls) reportRecord.imageUrls = res.imageUrls;
         saveLocalState();
         showToast('บันทึกไฟล์ PDF รายงานกิจกรรม กพช. ลง Google Drive เรียบร้อยแล้ว!', 'success');
+      } else if (!pdfBase64) {
+        showToast('ไม่สามารถสร้างไฟล์ PDF อัตโนมัติได้ กรุณากดดาวน์โหลดหรือสั่งพิมพ์ PDF จากหน้าตัวอย่าง', 'warning');
       }
     }
 
@@ -4000,22 +4314,29 @@
       openModal('pdf-modal');
     }
 
-    function downloadCurrentPDF() {
+    async function downloadCurrentPDF() {
       const element = document.getElementById('print-area');
       if (!element) return;
       showToast('กำลังสร้างไฟล์ PDF กรุณารอสักครู่...', 'info');
-      const opt = {
-        margin: 8,
-        filename: state.currentPdfFilename || 'document.pdf',
-        image: { type: 'jpeg', quality: 0.95 },
-        html2canvas: { scale: 2, useCORS: true },
-        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
-      };
-      html2pdf().set(opt).from(element).save().then(() => {
+      try {
+        const dataUri = await generatePdfBase64FromHtml(element.innerHTML, 'กำลังเตรียมไฟล์ PDF สำหรับดาวน์โหลด...');
+        if (!dataUri) {
+          showToast('ไม่สามารถสร้าง PDF อัตโนมัติได้ กรุณากดปุ่ม "สั่งพิมพ์" แล้วเลือก Save as PDF', 'warning');
+          return;
+        }
+        const blob = dataUriToBlob(dataUri);
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = state.currentPdfFilename || 'document.pdf';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
         showToast('ดาวน์โหลดไฟล์ PDF เรียบร้อยแล้ว!', 'success');
-      }).catch(() => {
+      } catch (err) {
         showToast('ไม่สามารถสร้าง PDF อัตโนมัติได้ กรุณากดปุ่ม "สั่งพิมพ์" แล้วเลือก Save as PDF', 'warning');
-      });
+      }
     }
 
     // =========================================================================
@@ -5868,29 +6189,78 @@
             </h3>
             ${state.examResults.length === 0 ? '<p class="text-sm text-slate-400">ยังไม่มีประวัติการทำแบบทดสอบ</p>' : `
               <div class="overflow-x-auto">
-                <table class="w-full text-left text-xs sm:text-sm border-collapse min-w-[680px]">
+                <table class="w-full text-left text-xs sm:text-sm border-collapse min-w-[740px]">
                   <thead>
                     <tr class="bg-slate-50 text-slate-600 border-b">
                       <th class="py-2.5 px-3">ชื่อ-นามสกุล</th>
                       <th class="py-2.5 px-3">รายวิชา</th>
                       <th class="py-2.5 px-3">ระดับชั้น</th>
                       <th class="py-2.5 px-3 text-center">คะแนนหลังเรียน</th>
-                      <th class="py-2.5 px-3 text-center">ไฟล์ PDF (Drive)</th>
+                      <th class="py-2.5 px-3 text-center">ไฟล์ PDF (Drive) / ใบสรุป</th>
                       <th class="py-2.5 px-3 text-right">วันที่</th>
                     </tr>
                   </thead>
                   <tbody class="divide-y divide-slate-100">
-                    ${state.examResults.map(r => `
+                    ${state.examResults.map((r, idx) => `
                       <tr>
                         <td class="py-2.5 px-3 font-semibold">${escapeHtmlAttr(r.studentName)}</td>
                         <td class="py-2.5 px-3">${escapeHtmlAttr(r.courseCode)} ${escapeHtmlAttr(r.courseName)}</td>
                         <td class="py-2.5 px-3">ระดับ${r.level}</td>
                         <td class="py-2.5 px-3 text-center font-bold text-emerald-700">${r.score}/${r.total} (${r.percent}%)</td>
                         <td class="py-2.5 px-3 text-center">
-                          ${r.pdfUrl
-                            ? `<a href="${r.pdfUrl}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 text-xs font-bold"><i class="fa-solid fa-file-pdf"></i> เปิด/ปริ้น PDF</a>`
-                            : '<span class="text-xs text-slate-400">-</span>'
-                          }
+                          <div class="flex flex-wrap items-center justify-center gap-1.5">
+                            ${r.pdfUrl
+                              ? `<a href="${r.pdfUrl}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 text-xs font-bold"><i class="fa-solid fa-file-pdf"></i> เปิดไฟล์ Drive</a>`
+                              : '<span class="text-xs text-slate-400">ไม่มีไฟล์</span>'
+                            }
+                            <button type="button" onclick="openAdminScoreSummaryPdf('exam', ${idx})" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-bold">
+                              <i class="fa-solid fa-print"></i> ใบสรุปผล
+                            </button>
+                          </div>
+                        </td>
+                        <td class="py-2.5 px-3 text-right text-slate-400">${r.date}</td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            `}
+          </div>
+
+          <div class="border-t border-slate-200 pt-6">
+            <h3 class="font-bold text-slate-800 text-base mb-3 flex items-center gap-2">
+              <i class="fa-solid fa-book-open-reader text-teal-600"></i> ประวัติผลการทำแบบทดสอบกิจกรรมส่งเสริมการอ่าน (${(state.readingResults || []).length})
+            </h3>
+            ${(state.readingResults || []).length === 0 ? '<p class="text-sm text-slate-400">ยังไม่มีประวัติการทำแบบทดสอบกิจกรรมส่งเสริมการอ่าน</p>' : `
+              <div class="overflow-x-auto">
+                <table class="w-full text-left text-xs sm:text-sm border-collapse min-w-[740px]">
+                  <thead>
+                    <tr class="bg-slate-50 text-slate-600 border-b">
+                      <th class="py-2.5 px-3">ชื่อ-นามสกุล</th>
+                      <th class="py-2.5 px-3">ระดับชั้น</th>
+                      <th class="py-2.5 px-3">เรื่องส่งเสริมการอ่าน</th>
+                      <th class="py-2.5 px-3 text-center">คะแนน</th>
+                      <th class="py-2.5 px-3 text-center">ไฟล์ PDF (Drive) / ใบสรุป</th>
+                      <th class="py-2.5 px-3 text-right">วันที่</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-slate-100">
+                    ${state.readingResults.map((r, idx) => `
+                      <tr>
+                        <td class="py-2.5 px-3 font-semibold">${escapeHtmlAttr(r.studentName)}</td>
+                        <td class="py-2.5 px-3">ระดับ${r.level}</td>
+                        <td class="py-2.5 px-3">${escapeHtmlAttr(r.readingTitle)}</td>
+                        <td class="py-2.5 px-3 text-center font-bold text-teal-700">${r.score}/${r.total} (${r.percent}%)</td>
+                        <td class="py-2.5 px-3 text-center">
+                          <div class="flex flex-wrap items-center justify-center gap-1.5">
+                            ${r.pdfUrl
+                              ? `<a href="${r.pdfUrl}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-50 text-rose-600 hover:bg-rose-100 text-xs font-bold"><i class="fa-solid fa-file-pdf"></i> เปิดไฟล์ Drive</a>`
+                              : '<span class="text-xs text-slate-400">ไม่มีไฟล์</span>'
+                            }
+                            <button type="button" onclick="openAdminScoreSummaryPdf('reading', ${idx})" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-50 text-teal-700 hover:bg-teal-100 text-xs font-bold">
+                              <i class="fa-solid fa-print"></i> ใบสรุปผล
+                            </button>
+                          </div>
                         </td>
                         <td class="py-2.5 px-3 text-right text-slate-400">${r.date}</td>
                       </tr>
@@ -5995,6 +6365,54 @@
           </div>
         </div>
       `;
+    }
+
+    // สร้างใบสรุปผลคะแนน PDF ย้อนหลังสำหรับครูผู้สอน (ช่วยกรณีไฟล์ PDF เก่าใน Drive ที่เคยบันทึกเป็นหน้าเปล่า)
+    function openAdminScoreSummaryPdf(type, idx) {
+      const isExam = type === 'exam';
+      const rec = isExam ? state.examResults[idx] : (state.readingResults || [])[idx];
+      if (!rec) return;
+      const borderHex = isExam ? '#4338ca' : '#0f766e';
+      const headHex = isExam ? '#312e81' : '#115e59';
+      const boxBg = isExam ? '#eef2ff' : '#f0fdfa';
+      const boxBorder = isExam ? '#6366f1' : '#14b8a6';
+      const docTitle = isExam ? 'ใบรับรองผลการทำแบบทดสอบหลังเรียน (Post-Test)' : 'ใบรับรองผลกิจกรรมส่งเสริมการอ่านเพื่อการเรียนรู้';
+      const passLabel = isExam ? 'ผ่านเกณฑ์ (ร้อยละ 70 ขึ้นไป)' : 'ผ่านเกณฑ์ (ร้อยละ 80 ขึ้นไป)';
+      const html = `
+        <div style="width: 100%; box-sizing: border-box; border: 3px solid ${borderHex}; padding: 28px; border-radius: 12px; background: #ffffff; color: #0f172a; font-family: 'Sarabun', 'Prompt', sans-serif;">
+          <div style="text-align: center; border-bottom: 2px solid ${borderHex}; padding-bottom: 14px; margin-bottom: 20px;">
+            <h1 style="font-size: 21px; font-weight: 800; color: ${headHex}; margin: 0;">${docTitle}</h1>
+            <p style="font-size: 13.5px; color: #475569; margin: 6px 0 0;">ระบบบริหารจัดการห้องเรียนออนไลน์ Kru-Chayapon2569 • ศูนย์ส่งเสริมการเรียนรู้ระดับอำเภอเชียงคำ</p>
+          </div>
+          <div style="background: ${boxBg}; border: 1.5px solid ${boxBorder}; border-radius: 10px; padding: 18px 20px; font-size: 14.5px; line-height: 1.9;">
+            <p style="margin: 0;"><strong>ชื่อ-นามสกุลผู้เรียน:</strong> ${escapeHtmlAttr(rec.studentName)}</p>
+            <p style="margin: 0;"><strong>ระดับชั้น:</strong> ระดับ${escapeHtmlAttr(rec.level)}${isExam ? ` &nbsp;|&nbsp; <strong>ภาคเรียนที่:</strong> ${escapeHtmlAttr(rec.semester)}` : ''}</p>
+            <p style="margin: 0;"><strong>${isExam ? 'รายวิชา / เรื่อง:' : 'เรื่องที่อ่าน:'}</strong> ${isExam ? `${escapeHtmlAttr(rec.courseCode)} ${escapeHtmlAttr(rec.courseName)}` : escapeHtmlAttr(rec.readingTitle)}</p>
+            ${isExam && rec.preScore && rec.preScore !== '-' ? `<p style="margin: 0;"><strong>คะแนนก่อนเรียน (Pre-Test):</strong> ${escapeHtmlAttr(rec.preScore)}</p>` : ''}
+            <p style="margin: 0;"><strong>คะแนนหลังเรียน:</strong> ${rec.score} / ${rec.total} คะแนน (คิดเป็นร้อยละ ${rec.percent})</p>
+            <p style="margin: 0;"><strong>ผลการประเมิน:</strong> <span style="color: #059669; font-weight: 800;">${rec.passed ? passLabel : 'ไม่ผ่านเกณฑ์'}</span></p>
+            <p style="margin: 0;"><strong>วันที่บันทึกผล:</strong> ${escapeHtmlAttr(rec.date)}</p>
+          </div>
+          <table class="pdf-keep-together" style="width: 100%; border-collapse: collapse; margin-top: 42px; text-align: center; font-size: 13.5px;">
+            <tr>
+              <td style="width: 50%; padding: 6px; vertical-align: top; border: none;">
+                <p style="margin: 0;">ลงชื่อ .......................................................</p>
+                <p style="margin: 4px 0 0;">(${escapeHtmlAttr(rec.studentName)})</p>
+                <p style="margin: 2px 0 0; color: #64748b;">ผู้เรียน</p>
+              </td>
+              <td style="width: 50%; padding: 6px; vertical-align: top; border: none;">
+                <p style="margin: 0;">ลงชื่อ .......................................................</p>
+                <p style="margin: 4px 0 0;">(.......................................................)</p>
+                <p style="margin: 2px 0 0; color: #64748b;">ครูผู้สอน / ผู้รับรองผล</p>
+              </td>
+            </tr>
+          </table>
+        </div>
+      `;
+      const fname = isExam
+        ? `ใบสรุปผลสอบ_${rec.courseCode}_${rec.studentName}.pdf`
+        : `ใบสรุปผลส่งเสริมการอ่าน_${rec.studentName}.pdf`;
+      openPdfPreview(fname, docTitle, html);
     }
 
     // =========================================================================
