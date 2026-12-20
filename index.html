@@ -1882,6 +1882,9 @@
         stagingEl.style.fontFamily = "'Sarabun', 'Prompt', sans-serif";
         stagingEl.style.boxSizing = 'border-box';
         stagingEl.style.lineHeight = '1.5';
+        stagingEl.style.overflowWrap = 'break-word';
+        stagingEl.style.wordWrap = 'break-word';
+        stagingEl.style.wordBreak = 'break-word';
         stagingEl.innerHTML = innerHtml;
 
         stageHost.appendChild(stagingEl);
@@ -3278,62 +3281,109 @@
       renderCurrentView();
     }
 
+    // แปลงข้อความสำหรับแสดงในเอกสาร PDF พร้อมคงการขึ้นบรรทัดใหม่และป้องกันโค้ดแทรก
+    function formatPdfWrapText(str) {
+      return escapeHtmlAttr(str).replace(/\r?\n/g, '<br/>');
+    }
+
     function buildPostTestPdfDocumentHTML(course, topic, resObj) {
       const optLabels = ['ก', 'ข', 'ค', 'ง'];
+      const hasPreScore = Boolean(resObj.preScore && resObj.preScore !== '-');
+      const wrapCellStyle = 'white-space: normal; word-wrap: break-word; overflow-wrap: break-word; word-break: break-word; line-height: 1.6;';
       const itemsHTML = (resObj.itemResults || []).map((it, idx) => `
-        <tr style="border-bottom: 1px solid #cbd5e1; page-break-inside: avoid; break-inside: avoid;">
-          <td style="padding: 8px; text-align: center; font-weight: 700; width: 45px; vertical-align: top;">${idx + 1}</td>
-          <td style="padding: 8px; vertical-align: top;">${escapeHtmlAttr(it.q)}</td>
-          <td style="padding: 8px; vertical-align: top;">${it.selectedIdx >= 0 ? `${optLabels[it.selectedIdx]}. ${escapeHtmlAttr(it.selectedText)}` : '-'}</td>
-          <td style="padding: 8px; text-align: center; font-weight: 700; width: 85px; vertical-align: top; color: ${it.isCorrect ? '#059669' : '#dc2626'};">
+        <tr style="background: ${idx % 2 === 1 ? '#f8fafc' : '#ffffff'}; page-break-inside: avoid; break-inside: avoid;">
+          <td style="padding: 7px 4px; text-align: center; font-weight: 700; vertical-align: top; border: 1px solid #cbd5e1; line-height: 1.6;">${idx + 1}</td>
+          <td style="padding: 7px 9px; text-align: left; vertical-align: top; border: 1px solid #cbd5e1; ${wrapCellStyle}">${formatPdfWrapText(it.q)}</td>
+          <td style="padding: 7px 9px; text-align: left; vertical-align: top; border: 1px solid #cbd5e1; ${wrapCellStyle}">${it.selectedIdx >= 0 ? `${optLabels[it.selectedIdx]}. ${formatPdfWrapText(it.selectedText)}` : '-'}</td>
+          <td style="padding: 7px 6px; text-align: center; font-weight: 700; vertical-align: top; border: 1px solid #cbd5e1; line-height: 1.6; ${wrapCellStyle} color: ${it.isCorrect ? '#059669' : '#dc2626'};">
             ${it.isCorrect ? 'ถูกต้อง' : 'ไม่ถูกต้อง'}
           </td>
         </tr>
       `).join('');
 
       return `
-        <div style="width: 100%; box-sizing: border-box; border: 3px solid #4338ca; padding: 22px; border-radius: 12px; background: #ffffff; color: #0f172a; font-family: 'Sarabun', 'Prompt', sans-serif;">
-          <div style="text-align: center; border-bottom: 2px solid #4f46e5; padding-bottom: 12px; margin-bottom: 16px;">
-            <h1 style="font-size: 20px; font-weight: 800; color: #312e81; margin: 0;">รายงานผลการทำแบบทดสอบหลังเรียน (Post-Test)</h1>
-            <p style="font-size: 13.5px; color: #334155; margin: 6px 0 0;">
-              รายวิชา: ${escapeHtmlAttr(course.code)} ${escapeHtmlAttr(course.name)} &nbsp;|&nbsp; ระดับ${course.level} &nbsp;|&nbsp; ภาคเรียนที่ ${course.semester}
+        <div style="width: 100%; max-width: 100%; box-sizing: border-box; overflow: hidden; border: 3px solid #4338ca; padding: 18px 20px; border-radius: 12px; background: #ffffff; color: #0f172a; font-family: 'Sarabun', 'Prompt', sans-serif; overflow-wrap: break-word; word-wrap: break-word; word-break: break-word;">
+          <!-- Header: แยกบรรทัดหัวเรื่อง รายวิชา เรื่อง และระดับชั้นให้ชัดเจน ไม่เบียดกัน -->
+          <div style="text-align: center; border-bottom: 2px solid #4f46e5; padding-bottom: 12px; margin-bottom: 14px;">
+            <h1 style="font-size: 19px; font-weight: 800; color: #312e81; margin: 0; line-height: 1.4;">รายงานผลการทำแบบทดสอบหลังเรียน (Post-Test)</h1>
+            <p style="font-size: 13.5px; font-weight: 700; color: #1e293b; margin: 6px 0 0; line-height: 1.5; ${wrapCellStyle}">
+              รายวิชา: ${formatPdfWrapText(course.code)} ${formatPdfWrapText(course.name)}
             </p>
-            <p style="font-size: 13px; color: #475569; margin: 4px 0 0;">
-              เรื่อง: ${escapeHtmlAttr(topic.title)}
+            <p style="font-size: 12.5px; color: #334155; margin: 3px 0 0; line-height: 1.5; ${wrapCellStyle}">
+              เรื่อง: ${formatPdfWrapText(topic.title)}
             </p>
-          </div>
-
-          <div style="background: #eef2ff; border: 1.5px solid #6366f1; border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; font-size: 13px;">
-            <p style="margin: 0;"><strong>ผู้เข้าทดสอบ:</strong> ${escapeHtmlAttr(resObj.studentName)} &nbsp;&nbsp;|&nbsp;&nbsp; <strong>วันที่สอบ:</strong> ${resObj.dateFull}</p>
-            <p style="margin: 5px 0 0;">
-              ${resObj.preScore !== '-' ? `<strong>คะแนนก่อนเรียน:</strong> ${resObj.preScore} &nbsp;&nbsp;|&nbsp;&nbsp;` : ''}
-              <strong>คะแนนหลังเรียน:</strong> ${resObj.score} / ${resObj.total} คะแนน (ร้อยละ ${resObj.percent}) &nbsp;&nbsp;|&nbsp;&nbsp;
-              <span style="color: ${resObj.passed ? '#059669' : '#dc2626'}; font-weight: 800;">${resObj.passed ? 'ผ่านเกณฑ์ (≥ 70%)' : 'ไม่ผ่านเกณฑ์'}</span>
+            <p style="font-size: 12px; color: #475569; margin: 3px 0 0; line-height: 1.45;">
+              ระดับ${formatPdfWrapText(course.level)} • ภาคเรียนที่ ${formatPdfWrapText(course.semester)}
             </p>
           </div>
 
-          <table style="width: 100%; border-collapse: collapse; font-size: 12.5px; border: 1px solid #cbd5e1;">
-            <thead>
+          <!-- Summary Box: จัดตาราง 2 คอลัมน์คงที่ ตัดบรรทัดเรียบร้อยเมื่อชื่อยาว -->
+          <div style="background: #eef2ff; border: 1.5px solid #6366f1; border-radius: 8px; padding: 9px 12px; margin-bottom: 14px;">
+            <table style="width: 100%; max-width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 12.5px; line-height: 1.55; font-family: 'Sarabun', 'Prompt', sans-serif;">
+              <colgroup>
+                <col style="width: 56%;" />
+                <col style="width: 44%;" />
+              </colgroup>
+              <tr>
+                <td style="padding: 2px 6px 2px 0; vertical-align: top; border: none; ${wrapCellStyle}"><strong>ผู้เข้าทดสอบ:</strong> ${formatPdfWrapText(resObj.studentName)}</td>
+                <td style="padding: 2px 0 2px 6px; vertical-align: top; border: none; ${wrapCellStyle}"><strong>วันที่สอบ:</strong> ${formatPdfWrapText(resObj.dateFull)}</td>
+              </tr>
+              ${hasPreScore ? `
+                <tr>
+                  <td style="padding: 2px 6px 2px 0; vertical-align: top; border: none; ${wrapCellStyle}"><strong>คะแนนก่อนเรียน:</strong> ${formatPdfWrapText(resObj.preScore)}</td>
+                  <td style="padding: 2px 0 2px 6px; vertical-align: top; border: none; ${wrapCellStyle}"><strong>คะแนนหลังเรียน:</strong> ${resObj.score} / ${resObj.total} คะแนน (ร้อยละ ${resObj.percent})</td>
+                </tr>
+                <tr>
+                  <td colspan="2" style="padding: 3px 0 1px; vertical-align: top; border: none; ${wrapCellStyle}">
+                    <strong>ผลการประเมิน:</strong>
+                    <span style="color: ${resObj.passed ? '#059669' : '#dc2626'}; font-weight: 800;">${resObj.passed ? 'ผ่านเกณฑ์ (ร้อยละ 70 ขึ้นไป)' : 'ไม่ผ่านเกณฑ์'}</span>
+                  </td>
+                </tr>
+              ` : `
+                <tr>
+                  <td style="padding: 2px 6px 2px 0; vertical-align: top; border: none; ${wrapCellStyle}"><strong>คะแนนหลังเรียน:</strong> ${resObj.score} / ${resObj.total} คะแนน (ร้อยละ ${resObj.percent})</td>
+                  <td style="padding: 2px 0 2px 6px; vertical-align: top; border: none; ${wrapCellStyle}">
+                    <strong>ผลการประเมิน:</strong>
+                    <span style="color: ${resObj.passed ? '#059669' : '#dc2626'}; font-weight: 800;">${resObj.passed ? 'ผ่านเกณฑ์ (≥ 70%)' : 'ไม่ผ่านเกณฑ์'}</span>
+                  </td>
+                </tr>
+              `}
+            </table>
+          </div>
+
+          <!-- Quiz Table: กำหนด table-layout: fixed และสัดส่วนคอลัมน์ชัดเจนให้ข้อความยาวตัดบรรทัดได้สวยงาม -->
+          <table style="width: 100%; max-width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 12px; line-height: 1.6; border: 1px solid #cbd5e1; font-family: 'Sarabun', 'Prompt', sans-serif;">
+            <colgroup>
+              <col style="width: 9%;" />
+              <col style="width: 40%;" />
+              <col style="width: 36%;" />
+              <col style="width: 15%;" />
+            </colgroup>
+            <thead style="display: table-header-group;">
               <tr style="background: #e0e7ff; color: #312e81;">
-                <th style="padding: 8px; text-align: center; border-bottom: 1px solid #cbd5e1;">ข้อที่</th>
-                <th style="padding: 8px; text-align: left; border-bottom: 1px solid #cbd5e1;">คำถาม</th>
-                <th style="padding: 8px; text-align: left; border-bottom: 1px solid #cbd5e1;">คำตอบที่เลือก</th>
-                <th style="padding: 8px; text-align: center; border-bottom: 1px solid #cbd5e1;">ผลการตรวจ</th>
+                <th style="padding: 8px 4px; text-align: center; border: 1px solid #cbd5e1; ${wrapCellStyle}">ข้อที่</th>
+                <th style="padding: 8px 9px; text-align: left; border: 1px solid #cbd5e1; ${wrapCellStyle}">คำถาม</th>
+                <th style="padding: 8px 9px; text-align: left; border: 1px solid #cbd5e1; ${wrapCellStyle}">คำตอบที่เลือก</th>
+                <th style="padding: 8px 6px; text-align: center; border: 1px solid #cbd5e1; ${wrapCellStyle}">ผลการตรวจ</th>
               </tr>
             </thead>
             <tbody>${itemsHTML}</tbody>
           </table>
 
-          <table class="pdf-keep-together" style="width: 100%; border-collapse: collapse; margin-top: 32px; font-size: 13px; text-align: center; page-break-inside: avoid; break-inside: avoid;">
+          <table class="pdf-keep-together" style="width: 100%; max-width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 28px; font-size: 12.5px; text-align: center; page-break-inside: avoid; break-inside: avoid; font-family: 'Sarabun', 'Prompt', sans-serif;">
+            <colgroup>
+              <col style="width: 50%;" />
+              <col style="width: 50%;" />
+            </colgroup>
             <tr>
-              <td style="width: 50%; padding: 6px; vertical-align: top; border: none;">
-                <p style="margin: 0;">ลงชื่อ .......................................................</p>
-                <p style="margin: 4px 0 0;">(${escapeHtmlAttr(resObj.studentName)})</p>
+              <td style="padding: 6px 8px; vertical-align: top; border: none; ${wrapCellStyle}">
+                <p style="margin: 0;">ลงชื่อ ....................................</p>
+                <p style="margin: 4px 0 0;">(${formatPdfWrapText(resObj.studentName)})</p>
                 <p style="margin: 2px 0 0; color: #64748b;">ผู้เรียน</p>
               </td>
-              <td style="width: 50%; padding: 6px; vertical-align: top; border: none;">
-                <p style="margin: 0;">ลงชื่อ .......................................................</p>
-                <p style="margin: 4px 0 0;">(.......................................................)</p>
+              <td style="padding: 6px 8px; vertical-align: top; border: none; ${wrapCellStyle}">
+                <p style="margin: 0;">ลงชื่อ ....................................</p>
+                <p style="margin: 4px 0 0;">(....................................)</p>
                 <p style="margin: 2px 0 0; color: #64748b;">ครูผู้สอน</p>
               </td>
             </tr>
@@ -4670,44 +4720,66 @@
 
     function buildReadingPdfDocumentHTML(readingItem, resObj) {
       const optLabels = ['ก', 'ข', 'ค', 'ง'];
+      const wrapCellStyle = 'white-space: normal; word-wrap: break-word; overflow-wrap: break-word; word-break: break-word; line-height: 1.6;';
       const itemsHTML = (resObj.itemResults || []).map((it, idx) => `
-        <tr style="border-bottom: 1px solid #cbd5e1; page-break-inside: avoid; break-inside: avoid;">
-          <td style="padding: 8px; text-align: center; font-weight: 700; vertical-align: top; width: 45px;">${idx + 1}</td>
-          <td style="padding: 8px; vertical-align: top;">${escapeHtmlAttr(it.q)}</td>
-          <td style="padding: 8px; vertical-align: top;">${it.selectedIdx >= 0 ? `${optLabels[it.selectedIdx]}. ${escapeHtmlAttr(it.selectedText)}` : '-'}</td>
-          <td style="padding: 8px; text-align: center; font-weight: 700; vertical-align: top; width: 85px; color: ${it.isCorrect ? '#059669' : '#dc2626'};">
+        <tr style="background: ${idx % 2 === 1 ? '#f8fafc' : '#ffffff'}; page-break-inside: avoid; break-inside: avoid;">
+          <td style="padding: 7px 4px; text-align: center; font-weight: 700; vertical-align: top; border: 1px solid #cbd5e1; line-height: 1.6;">${idx + 1}</td>
+          <td style="padding: 7px 9px; text-align: left; vertical-align: top; border: 1px solid #cbd5e1; ${wrapCellStyle}">${formatPdfWrapText(it.q)}</td>
+          <td style="padding: 7px 9px; text-align: left; vertical-align: top; border: 1px solid #cbd5e1; ${wrapCellStyle}">${it.selectedIdx >= 0 ? `${optLabels[it.selectedIdx]}. ${formatPdfWrapText(it.selectedText)}` : '-'}</td>
+          <td style="padding: 7px 6px; text-align: center; font-weight: 700; vertical-align: top; border: 1px solid #cbd5e1; line-height: 1.6; ${wrapCellStyle} color: ${it.isCorrect ? '#059669' : '#dc2626'};">
             ${it.isCorrect ? 'ถูกต้อง' : 'ไม่ถูกต้อง'}
           </td>
         </tr>
       `).join('');
 
       return `
-        <div style="width: 100%; box-sizing: border-box; border: 3px solid #0f766e; padding: 22px; border-radius: 12px; background: #ffffff; color: #0f172a; font-family: 'Sarabun', 'Prompt', sans-serif;">
-          <div style="text-align: center; border-bottom: 2px solid #0d9488; padding-bottom: 12px; margin-bottom: 16px;">
-            <h1 style="font-size: 21px; font-weight: 800; color: #115e59; margin: 0;">แบบทดสอบกิจกรรมส่งเสริมการอ่านเพื่อการเรียนรู้</h1>
-            <p style="font-size: 14px; font-weight: 700; color: #334155; margin: 6px 0 0;">
-              ชื่อผู้เรียน: ${escapeHtmlAttr(resObj.studentName)} &nbsp;&nbsp;|&nbsp;&nbsp; ระดับชั้น: ระดับ${resObj.level}
-            </p>
-            <p style="font-size: 13px; color: #475569; margin: 4px 0 0;">
-              เรื่อง: ${escapeHtmlAttr(readingItem.title)} &nbsp;&nbsp;|&nbsp;&nbsp; วันที่ทำแบบทดสอบ: ${resObj.dateFull}
+        <div style="width: 100%; max-width: 100%; box-sizing: border-box; overflow: hidden; border: 3px solid #0f766e; padding: 18px 20px; border-radius: 12px; background: #ffffff; color: #0f172a; font-family: 'Sarabun', 'Prompt', sans-serif; overflow-wrap: break-word; word-wrap: break-word; word-break: break-word;">
+          <!-- Header: แยกบรรทัดหัวเรื่องและชื่อเรื่องส่งเสริมการอ่านชัดเจน -->
+          <div style="text-align: center; border-bottom: 2px solid #0d9488; padding-bottom: 12px; margin-bottom: 14px;">
+            <h1 style="font-size: 19px; font-weight: 800; color: #115e59; margin: 0; line-height: 1.4;">แบบทดสอบกิจกรรมส่งเสริมการอ่านเพื่อการเรียนรู้</h1>
+            <p style="font-size: 13px; font-weight: 700; color: #334155; margin: 6px 0 0; line-height: 1.5; ${wrapCellStyle}">
+              เรื่อง: ${formatPdfWrapText(readingItem.title)}
             </p>
           </div>
 
-          <table style="width: 100%; border-collapse: collapse; background: #f0fdfa; border: 1.5px solid #14b8a6; border-radius: 8px; margin-bottom: 14px; font-size: 13px;">
-            <tr>
-              <td style="padding: 10px 14px; border: none;"><strong>คะแนนที่ทำได้:</strong> ${resObj.score} / ${resObj.total} คะแนน (คิดเป็นร้อยละ ${resObj.percent})</td>
-              <td style="padding: 10px 14px; border: none; text-align: right; color: #0f766e; font-weight: 800;">ผลการประเมิน: ผ่านเกณฑ์ (ร้อยละ 80 ขึ้นไป)</td>
-            </tr>
-          </table>
+          <!-- Summary Box: ตาราง 2 คอลัมน์คงที่ ป้องกันข้อความยาวชนกัน -->
+          <div style="background: #f0fdfa; border: 1.5px solid #14b8a6; border-radius: 8px; padding: 9px 12px; margin-bottom: 14px;">
+            <table style="width: 100%; max-width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 12.5px; line-height: 1.55; font-family: 'Sarabun', 'Prompt', sans-serif;">
+              <colgroup>
+                <col style="width: 56%;" />
+                <col style="width: 44%;" />
+              </colgroup>
+              <tr>
+                <td style="padding: 2px 6px 2px 0; vertical-align: top; border: none; ${wrapCellStyle}"><strong>ชื่อผู้เรียน:</strong> ${formatPdfWrapText(resObj.studentName)}</td>
+                <td style="padding: 2px 0 2px 6px; vertical-align: top; border: none; ${wrapCellStyle}"><strong>ระดับชั้น:</strong> ระดับ${formatPdfWrapText(resObj.level)}</td>
+              </tr>
+              <tr>
+                <td style="padding: 2px 6px 2px 0; vertical-align: top; border: none; ${wrapCellStyle}"><strong>วันที่ทำแบบทดสอบ:</strong> ${formatPdfWrapText(resObj.dateFull)}</td>
+                <td style="padding: 2px 0 2px 6px; vertical-align: top; border: none; ${wrapCellStyle}"><strong>คะแนนที่ทำได้:</strong> ${resObj.score} / ${resObj.total} คะแนน (ร้อยละ ${resObj.percent})</td>
+              </tr>
+              <tr>
+                <td colspan="2" style="padding: 3px 0 1px; vertical-align: top; border: none; ${wrapCellStyle}">
+                  <strong>ผลการประเมิน:</strong>
+                  <span style="color: #0f766e; font-weight: 800;">ผ่านเกณฑ์ (ร้อยละ 80 ขึ้นไป)</span>
+                </td>
+              </tr>
+            </table>
+          </div>
 
-          <h3 style="font-size: 14px; font-weight: 700; margin: 0 0 8px; color: #0f172a;">ผลการทำแบบทดสอบทุกข้อตามลำดับ</h3>
-          <table style="width: 100%; border-collapse: collapse; font-size: 12.5px; border: 1px solid #cbd5e1;">
-            <thead>
-              <tr style="background: #ccfbf1; color: #115e59; border-bottom: 1px solid #99f6e4;">
-                <th style="padding: 8px; text-align: center;">ข้อที่</th>
-                <th style="padding: 8px; text-align: left;">คำถาม</th>
-                <th style="padding: 8px; text-align: left;">คำตอบที่ผู้เรียนเลือก</th>
-                <th style="padding: 8px; text-align: center;">ผลการตรวจ</th>
+          <h3 style="font-size: 13.5px; font-weight: 700; margin: 0 0 8px; color: #0f172a;">ผลการทำแบบทดสอบทุกข้อตามลำดับ</h3>
+          <table style="width: 100%; max-width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 12px; line-height: 1.6; border: 1px solid #cbd5e1; font-family: 'Sarabun', 'Prompt', sans-serif;">
+            <colgroup>
+              <col style="width: 9%;" />
+              <col style="width: 40%;" />
+              <col style="width: 36%;" />
+              <col style="width: 15%;" />
+            </colgroup>
+            <thead style="display: table-header-group;">
+              <tr style="background: #ccfbf1; color: #115e59;">
+                <th style="padding: 8px 4px; text-align: center; border: 1px solid #cbd5e1; ${wrapCellStyle}">ข้อที่</th>
+                <th style="padding: 8px 9px; text-align: left; border: 1px solid #cbd5e1; ${wrapCellStyle}">คำถาม</th>
+                <th style="padding: 8px 9px; text-align: left; border: 1px solid #cbd5e1; ${wrapCellStyle}">คำตอบที่ผู้เรียนเลือก</th>
+                <th style="padding: 8px 6px; text-align: center; border: 1px solid #cbd5e1; ${wrapCellStyle}">ผลการตรวจ</th>
               </tr>
             </thead>
             <tbody>
@@ -4715,16 +4787,20 @@
             </tbody>
           </table>
 
-          <table class="pdf-keep-together" style="width: 100%; border-collapse: collapse; margin-top: 34px; text-align: center; font-size: 13px; page-break-inside: avoid; break-inside: avoid;">
+          <table class="pdf-keep-together" style="width: 100%; max-width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 28px; text-align: center; font-size: 12.5px; page-break-inside: avoid; break-inside: avoid; font-family: 'Sarabun', 'Prompt', sans-serif;">
+            <colgroup>
+              <col style="width: 50%;" />
+              <col style="width: 50%;" />
+            </colgroup>
             <tr>
-              <td style="width: 50%; padding: 6px; vertical-align: top; border: none;">
-                <p style="margin: 0;">ลงชื่อ .......................................................</p>
-                <p style="margin: 4px 0 0;">(${escapeHtmlAttr(resObj.studentName)})</p>
+              <td style="padding: 6px 8px; vertical-align: top; border: none; ${wrapCellStyle}">
+                <p style="margin: 0;">ลงชื่อ ....................................</p>
+                <p style="margin: 4px 0 0;">(${formatPdfWrapText(resObj.studentName)})</p>
                 <p style="margin: 2px 0 0; color: #64748b;">ผู้เรียน</p>
               </td>
-              <td style="width: 50%; padding: 6px; vertical-align: top; border: none;">
-                <p style="margin: 0;">ลงชื่อ .......................................................</p>
-                <p style="margin: 4px 0 0;">(.......................................................)</p>
+              <td style="padding: 6px 8px; vertical-align: top; border: none; ${wrapCellStyle}">
+                <p style="margin: 0;">ลงชื่อ ....................................</p>
+                <p style="margin: 4px 0 0;">(....................................)</p>
                 <p style="margin: 2px 0 0; color: #64748b;">ครูผู้สอน / ผู้รับรองผลการทำกิจกรรม</p>
               </td>
             </tr>
@@ -7293,30 +7369,34 @@
       const docTitle = isExam ? 'ใบรับรองผลการทำแบบทดสอบหลังเรียน (Post-Test)' : 'ใบรับรองผลกิจกรรมส่งเสริมการอ่านเพื่อการเรียนรู้';
       const passLabel = isExam ? 'ผ่านเกณฑ์ (ร้อยละ 70 ขึ้นไป)' : 'ผ่านเกณฑ์ (ร้อยละ 80 ขึ้นไป)';
       const html = `
-        <div style="width: 100%; box-sizing: border-box; border: 3px solid ${borderHex}; padding: 28px; border-radius: 12px; background: #ffffff; color: #0f172a; font-family: 'Sarabun', 'Prompt', sans-serif;">
+        <div style="width: 100%; max-width: 100%; box-sizing: border-box; overflow: hidden; border: 3px solid ${borderHex}; padding: 24px 26px; border-radius: 12px; background: #ffffff; color: #0f172a; font-family: 'Sarabun', 'Prompt', sans-serif; overflow-wrap: break-word; word-wrap: break-word; word-break: break-word;">
           <div style="text-align: center; border-bottom: 2px solid ${borderHex}; padding-bottom: 14px; margin-bottom: 20px;">
-            <h1 style="font-size: 21px; font-weight: 800; color: ${headHex}; margin: 0;">${docTitle}</h1>
-            <p style="font-size: 13.5px; color: #475569; margin: 6px 0 0;">ระบบบริหารจัดการห้องเรียนออนไลน์ Kru-Chayapon2569 • ศูนย์ส่งเสริมการเรียนรู้ระดับอำเภอเชียงคำ</p>
+            <h1 style="font-size: 20px; font-weight: 800; color: ${headHex}; margin: 0; line-height: 1.4;">${docTitle}</h1>
+            <p style="font-size: 13px; color: #475569; margin: 6px 0 0; line-height: 1.5;">ระบบบริหารจัดการห้องเรียนออนไลน์ Kru-Chayapon2569 • ศูนย์ส่งเสริมการเรียนรู้ระดับอำเภอเชียงคำ</p>
           </div>
-          <div style="background: ${boxBg}; border: 1.5px solid ${boxBorder}; border-radius: 10px; padding: 18px 20px; font-size: 14.5px; line-height: 1.9;">
-            <p style="margin: 0;"><strong>ชื่อ-นามสกุลผู้เรียน:</strong> ${escapeHtmlAttr(rec.studentName)}</p>
-            <p style="margin: 0;"><strong>ระดับชั้น:</strong> ระดับ${escapeHtmlAttr(rec.level)}${isExam ? ` &nbsp;|&nbsp; <strong>ภาคเรียนที่:</strong> ${escapeHtmlAttr(rec.semester)}` : ''}</p>
-            <p style="margin: 0;"><strong>${isExam ? 'รายวิชา / เรื่อง:' : 'เรื่องที่อ่าน:'}</strong> ${isExam ? `${escapeHtmlAttr(rec.courseCode)} ${escapeHtmlAttr(rec.courseName)}` : escapeHtmlAttr(rec.readingTitle)}</p>
-            ${isExam && rec.preScore && rec.preScore !== '-' ? `<p style="margin: 0;"><strong>คะแนนก่อนเรียน (Pre-Test):</strong> ${escapeHtmlAttr(rec.preScore)}</p>` : ''}
+          <div style="background: ${boxBg}; border: 1.5px solid ${boxBorder}; border-radius: 10px; padding: 16px 18px; font-size: 14px; line-height: 1.85; overflow-wrap: break-word; word-wrap: break-word; word-break: break-word;">
+            <p style="margin: 0;"><strong>ชื่อ-นามสกุลผู้เรียน:</strong> ${formatPdfWrapText(rec.studentName)}</p>
+            <p style="margin: 0;"><strong>ระดับชั้น:</strong> ระดับ${formatPdfWrapText(rec.level)}${isExam ? ` &nbsp;|&nbsp; <strong>ภาคเรียนที่:</strong> ${formatPdfWrapText(rec.semester)}` : ''}</p>
+            <p style="margin: 0;"><strong>${isExam ? 'รายวิชา / เรื่อง:' : 'เรื่องที่อ่าน:'}</strong> ${isExam ? `${formatPdfWrapText(rec.courseCode)} ${formatPdfWrapText(rec.courseName)}` : formatPdfWrapText(rec.readingTitle)}</p>
+            ${isExam && rec.preScore && rec.preScore !== '-' ? `<p style="margin: 0;"><strong>คะแนนก่อนเรียน (Pre-Test):</strong> ${formatPdfWrapText(rec.preScore)}</p>` : ''}
             <p style="margin: 0;"><strong>คะแนนหลังเรียน:</strong> ${rec.score} / ${rec.total} คะแนน (คิดเป็นร้อยละ ${rec.percent})</p>
             <p style="margin: 0;"><strong>ผลการประเมิน:</strong> <span style="color: #059669; font-weight: 800;">${rec.passed ? passLabel : 'ไม่ผ่านเกณฑ์'}</span></p>
-            <p style="margin: 0;"><strong>วันที่บันทึกผล:</strong> ${escapeHtmlAttr(rec.date)}</p>
+            <p style="margin: 0;"><strong>วันที่บันทึกผล:</strong> ${formatPdfWrapText(rec.date)}</p>
           </div>
-          <table class="pdf-keep-together" style="width: 100%; border-collapse: collapse; margin-top: 42px; text-align: center; font-size: 13.5px;">
+          <table class="pdf-keep-together" style="width: 100%; max-width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 36px; text-align: center; font-size: 13px; font-family: 'Sarabun', 'Prompt', sans-serif;">
+            <colgroup>
+              <col style="width: 50%;" />
+              <col style="width: 50%;" />
+            </colgroup>
             <tr>
-              <td style="width: 50%; padding: 6px; vertical-align: top; border: none;">
-                <p style="margin: 0;">ลงชื่อ .......................................................</p>
-                <p style="margin: 4px 0 0;">(${escapeHtmlAttr(rec.studentName)})</p>
+              <td style="padding: 6px 8px; vertical-align: top; border: none; word-wrap: break-word; overflow-wrap: break-word;">
+                <p style="margin: 0;">ลงชื่อ ....................................</p>
+                <p style="margin: 4px 0 0;">(${formatPdfWrapText(rec.studentName)})</p>
                 <p style="margin: 2px 0 0; color: #64748b;">ผู้เรียน</p>
               </td>
-              <td style="width: 50%; padding: 6px; vertical-align: top; border: none;">
-                <p style="margin: 0;">ลงชื่อ .......................................................</p>
-                <p style="margin: 4px 0 0;">(.......................................................)</p>
+              <td style="padding: 6px 8px; vertical-align: top; border: none; word-wrap: break-word; overflow-wrap: break-word;">
+                <p style="margin: 0;">ลงชื่อ ....................................</p>
+                <p style="margin: 4px 0 0;">(....................................)</p>
                 <p style="margin: 2px 0 0; color: #64748b;">ครูผู้สอน / ผู้รับรองผล</p>
               </td>
             </tr>
