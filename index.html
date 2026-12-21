@@ -1839,6 +1839,33 @@
       return new Blob([bytes], { type: 'application/pdf' });
     }
 
+    // จัดข้อความไทยให้ html2canvas วาดทีละคำ ป้องกันสระ/วรรณยุกต์เคลื่อน
+    function prepareThaiTextForPdf(root) {
+      if (typeof Intl === 'undefined' || !Intl.Segmenter) return;
+      [root, ...root.querySelectorAll('*')].forEach(el => {
+        if (el.style.wordBreak === 'break-all') return;
+        el.style.wordBreak = 'normal';
+        el.style.overflowWrap = 'normal';
+        el.style.wordWrap = 'normal';
+        el.style.letterSpacing = 'normal';
+      });
+      const seg = new Intl.Segmenter('th', { granularity: 'word' });
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      const nodes = [];
+      while (walker.nextNode()) {
+        if (/[\u0E00-\u0E7F]/.test(walker.currentNode.nodeValue)) nodes.push(walker.currentNode);
+      }
+      nodes.forEach(node => {
+        const frag = document.createDocumentFragment();
+        for (const { segment } of seg.segment(node.nodeValue)) {
+          const span = document.createElement('span');
+          span.textContent = segment;
+          frag.appendChild(span);
+        }
+        node.replaceWith(frag);
+      });
+    }
+
     // Engine หลักสำหรับสร้าง PDF Base64 แบบไม่เกิดหน้าเปล่า (แก้บั๊ก left:-99999px, scrollY และ Mobile WebView)
     async function generatePdfBase64FromHtml(innerHtml, loadingMessage = 'กำลังจัดทำไฟล์ PDF และบันทึกลง Google Drive...') {
       if (typeof html2pdf === 'undefined') return '';
@@ -1848,6 +1875,14 @@
 
       try {
         showPdfProgressOverlay(loadingMessage);
+
+        // สั่งโหลดฟอนต์ Sarabun ทุกน้ำหนักที่ใช้ใน PDF
+        if (document.fonts && document.fonts.load) {
+          await Promise.race([
+            Promise.all([400, 600, 700].map(w => document.fonts.load(`${w} 16px Sarabun`, 'กขค'))).catch(() => {}),
+            new Promise(resolve => setTimeout(resolve, 4000))
+          ]);
+        }
 
         // รอฟอนต์ภาษาไทย (Sarabun / Prompt) ให้พร้อมก่อนวาดลง canvas
         if (document.fonts && document.fonts.ready) {
@@ -1886,6 +1921,7 @@
         stagingEl.style.wordWrap = 'break-word';
         stagingEl.style.wordBreak = 'break-word';
         stagingEl.innerHTML = innerHtml;
+        prepareThaiTextForPdf(stagingEl);
 
         stageHost.appendChild(stagingEl);
         document.body.appendChild(stageHost);
